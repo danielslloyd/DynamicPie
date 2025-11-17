@@ -523,7 +523,7 @@
             return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
         }
 
-        function renderChart(data) {
+        function renderChart(data, isDrillDown = false, drilledNode = null) {
             const container = document.getElementById('chart');
 
             const width = container.clientWidth;
@@ -589,49 +589,155 @@
             const slices = g.selectAll('path.slice')
                 .data(root.descendants().filter(d => d.depth > 0), d => d.data.name + '-' + d.depth);
 
-            // Exit: fade out and remove old slices
-            slices.exit()
-                .transition()
-                .duration(duration)
-                .style('opacity', 0)
-                .remove();
+            if (isDrillDown && drilledNode) {
+                // STRETCH ANIMATION FOR DRILL-DOWN
 
-            // Enter: create new slices with initial opacity 0
-            const slicesEnter = slices.enter()
-                .append('path')
-                .attr('class', 'slice')
-                .style('fill', d => getNodeColor(d))
-                .style('opacity', 0)
-                .attr('d', arc)
-                .on('mouseover', function(event, d) {
-                    const percentage = ((d.value / root.value) * 100).toFixed(1);
-                    tooltip
-                        .style('opacity', 1)
-                        .html(`
-                            <strong>${d.data.name}</strong><br>
-                            Size: ${formatBytes(d.value)}<br>
-                            ${percentage}% of total
-                        `)
-                        .style('left', (event.pageX + 10) + 'px')
-                        .style('top', (event.pageY - 10) + 'px');
-                })
-                .on('mouseout', function() {
-                    tooltip.style('opacity', 0);
-                })
-                .on('click', function(event, d) {
-                    event.stopPropagation();
-                    if (d.children && d.children.length > 0) {
-                        drillDown(d);
-                    }
-                });
+                // Get the parent node (before drill-down) to find the original angles
+                let originalStartAngle = 0;
+                let originalEndAngle = 0;
+                let angleSpan = 0;
 
-            // Update: transition existing slices + new slices
-            slicesEnter.merge(slices)
-                .transition()
-                .duration(duration)
-                .attr('d', arc)
-                .style('fill', d => getNodeColor(d))
-                .style('opacity', 1);
+                // The drilledNode has the data about its position in the parent chart
+                if (drilledNode.x0 !== undefined && drilledNode.x1 !== undefined) {
+                    originalStartAngle = drilledNode.x0;
+                    originalEndAngle = drilledNode.x1;
+                    angleSpan = originalEndAngle - originalStartAngle;
+                }
+
+                // Exit: make old slices disappear immediately
+                slices.exit()
+                    .transition()
+                    .duration(duration * 0.2)
+                    .style('opacity', 0)
+                    .remove();
+
+                // Hide all existing slices (siblings of the drilled node)
+                slices
+                    .transition()
+                    .duration(duration * 0.2)
+                    .style('opacity', 0)
+                    .remove();
+
+                // Enter: create new slices (children) with proportional angles
+                const slicesEnter = slices.enter()
+                    .append('path')
+                    .attr('class', 'slice')
+                    .style('fill', d => getNodeColor(d))
+                    .style('opacity', 0)
+                    .attr('d', d => {
+                        // Start with proportional angles within the drilled slice's span
+                        // Map the child's angle range from [0, 2π] to the parent's [originalStartAngle, originalEndAngle]
+                        const childSpan = d.x1 - d.x0;
+                        const childStart = d.x0;
+
+                        const mappedStart = originalStartAngle + (childStart / (2 * Math.PI)) * angleSpan;
+                        const mappedEnd = originalStartAngle + ((childStart + childSpan) / (2 * Math.PI)) * angleSpan;
+
+                        const initialArc = d3.arc()
+                            .startAngle(mappedStart)
+                            .endAngle(mappedEnd)
+                            .innerRadius(d.depth === 0 ? 0 : 60 + (d.depth - 1) * ((radius - 60) / Math.max(root.height, 1)))
+                            .outerRadius(d.depth === 0 ? 60 : 60 + d.depth * ((radius - 60) / Math.max(root.height, 1)));
+
+                        return initialArc(d);
+                    })
+                    .on('mouseover', function(event, d) {
+                        const percentage = ((d.value / root.value) * 100).toFixed(1);
+                        tooltip
+                            .style('opacity', 1)
+                            .html(`
+                                <strong>${d.data.name}</strong><br>
+                                Size: ${formatBytes(d.value)}<br>
+                                ${percentage}% of total
+                            `)
+                            .style('left', (event.pageX + 10) + 'px')
+                            .style('top', (event.pageY - 10) + 'px');
+                    })
+                    .on('mouseout', function() {
+                        tooltip.style('opacity', 0);
+                    })
+                    .on('click', function(event, d) {
+                        event.stopPropagation();
+                        if (d.children && d.children.length > 0) {
+                            drillDown(d);
+                        }
+                    });
+
+                // Phase 1: Stretch new slices from parent's angle span to their full positions
+                slicesEnter
+                    .style('opacity', 1)
+                    .transition()
+                    .duration(duration * 0.6)
+                    .attrTween('d', function(d) {
+                        // Map from compressed angles (within parent's span) to full circle positions
+                        const childSpan = d.x1 - d.x0;
+                        const childStart = d.x0;
+                        const mappedStart = originalStartAngle + (childStart / (2 * Math.PI)) * angleSpan;
+                        const mappedEnd = originalStartAngle + ((childStart + childSpan) / (2 * Math.PI)) * angleSpan;
+
+                        const interpolateStart = d3.interpolate(mappedStart, d.x0);
+                        const interpolateEnd = d3.interpolate(mappedEnd, d.x1);
+
+                        return function(t) {
+                            const tempArc = d3.arc()
+                                .startAngle(interpolateStart(t))
+                                .endAngle(interpolateEnd(t))
+                                .innerRadius(d.depth === 0 ? 0 : 60 + (d.depth - 1) * ((radius - 60) / Math.max(root.height, 1)))
+                                .outerRadius(d.depth === 0 ? 60 : 60 + d.depth * ((radius - 60) / Math.max(root.height, 1)));
+                            return tempArc(d);
+                        };
+                    })
+                    .transition()
+                    .duration(duration * 0.3)
+                    .attr('d', arc);
+
+            } else {
+                // NORMAL FADE ANIMATION (for going up or initial render)
+
+                // Exit: fade out and remove old slices
+                slices.exit()
+                    .transition()
+                    .duration(duration)
+                    .style('opacity', 0)
+                    .remove();
+
+                // Enter: create new slices with initial opacity 0
+                const slicesEnter = slices.enter()
+                    .append('path')
+                    .attr('class', 'slice')
+                    .style('fill', d => getNodeColor(d))
+                    .style('opacity', 0)
+                    .attr('d', arc)
+                    .on('mouseover', function(event, d) {
+                        const percentage = ((d.value / root.value) * 100).toFixed(1);
+                        tooltip
+                            .style('opacity', 1)
+                            .html(`
+                                <strong>${d.data.name}</strong><br>
+                                Size: ${formatBytes(d.value)}<br>
+                                ${percentage}% of total
+                            `)
+                            .style('left', (event.pageX + 10) + 'px')
+                            .style('top', (event.pageY - 10) + 'px');
+                    })
+                    .on('mouseout', function() {
+                        tooltip.style('opacity', 0);
+                    })
+                    .on('click', function(event, d) {
+                        event.stopPropagation();
+                        if (d.children && d.children.length > 0) {
+                            drillDown(d);
+                        }
+                    });
+
+                // Update: transition existing slices + new slices
+                slicesEnter.merge(slices)
+                    .transition()
+                    .duration(duration)
+                    .attr('d', arc)
+                    .style('fill', d => getNodeColor(d))
+                    .style('opacity', 1);
+            }
 
             // Center circle (for going up)
             let centerGroup = g.select('.center-group');
@@ -708,7 +814,7 @@
 
         function drillDown(node) {
             currentPath.push(node.data.name);
-            renderChart(node.data);
+            renderChart(node.data, true, node);
         }
 
         function goUp() {
@@ -725,6 +831,45 @@
             renderChart(current);
         }
 
+        // Generate PowerPoint-compatible shapes
+        function generatePowerPointShapes() {
+            const svg = document.querySelector('#chart svg');
+            if (!svg) return null;
+
+            // Clone the SVG to modify it
+            const svgClone = svg.cloneNode(true);
+
+            // Get all pie slices
+            const slices = svgClone.querySelectorAll('path.slice');
+
+            // Create a color mapping for theme colors
+            // Use PowerPoint theme color placeholders
+            const themeColors = [
+                'rgb(68, 114, 196)',   // Accent 1
+                'rgb(237, 125, 49)',   // Accent 2
+                'rgb(165, 165, 165)',  // Accent 3
+                'rgb(255, 192, 0)',    // Accent 4
+                'rgb(91, 155, 213)',   // Accent 5
+                'rgb(112, 173, 71)',   // Accent 6
+            ];
+
+            // Replace colors with theme colors
+            slices.forEach((slice, index) => {
+                const themeColor = themeColors[index % themeColors.length];
+                slice.style.fill = themeColor;
+                slice.style.stroke = 'white';
+                slice.style.strokeWidth = '2';
+            });
+
+            // Update center circle to use neutral color
+            const centerCircle = svgClone.querySelector('.center-circle');
+            if (centerCircle) {
+                centerCircle.style.fill = 'rgb(217, 217, 217)'; // Neutral gray
+            }
+
+            return new XMLSerializer().serializeToString(svgClone);
+        }
+
         // Copy chart to clipboard for PowerPoint
         async function copyToPowerPoint() {
             try {
@@ -734,7 +879,11 @@
                     return;
                 }
 
-                // Get SVG dimensions
+                // Generate PowerPoint-compatible SVG
+                const svgDataForPowerPoint = generatePowerPointShapes();
+                const svgBlob = new Blob([svgDataForPowerPoint], { type: 'image/svg+xml;charset=utf-8' });
+
+                // Also generate PNG for compatibility
                 const svgData = new XMLSerializer().serializeToString(svg);
                 const canvas = document.createElement('canvas');
                 const ctx = canvas.getContext('2d');
@@ -745,9 +894,9 @@
                 canvas.width = svgRect.width;
                 canvas.height = svgRect.height;
 
-                // Create a blob from SVG
-                const svgBlob = new Blob([svgData], { type: 'image/svg+xml;charset=utf-8' });
-                const url = URL.createObjectURL(svgBlob);
+                // Create a blob from original SVG for PNG conversion
+                const svgBlobForPng = new Blob([svgData], { type: 'image/svg+xml;charset=utf-8' });
+                const url = URL.createObjectURL(svgBlobForPng);
 
                 img.onload = async function() {
                     // Draw white background
@@ -761,9 +910,11 @@
                     // Convert canvas to blob
                     canvas.toBlob(async (blob) => {
                         try {
-                            // Copy to clipboard
+                            // Copy both PNG and SVG to clipboard
+                            // PowerPoint will use SVG if available (editable), fall back to PNG
                             await navigator.clipboard.write([
                                 new ClipboardItem({
+                                    'image/svg+xml': svgBlob,
                                     'image/png': blob
                                 })
                             ]);
@@ -771,7 +922,7 @@
                             // Visual feedback
                             const btn = document.querySelector('.copy-btn');
                             const originalText = btn.textContent;
-                            btn.textContent = '✓ Copied!';
+                            btn.textContent = '✓ Copied as Shape!';
                             btn.style.background = '#27ae60';
 
                             setTimeout(() => {
