@@ -214,7 +214,6 @@
             cursor: pointer;
             stroke: white;
             stroke-width: 2;
-            transition: opacity 0.2s;
         }
 
         path.slice:hover {
@@ -423,18 +422,34 @@
 
         function renderChart(data) {
             const container = document.getElementById('chart');
-            container.innerHTML = '';
 
             const width = container.clientWidth;
             const height = container.clientHeight;
             const radius = Math.min(width, height) / 2 - 40;
 
-            const svg = d3.select('#chart')
-                .append('svg')
-                .attr('width', width)
-                .attr('height', height)
-                .append('g')
-                .attr('transform', `translate(${width/2},${height/2})`);
+            // Transition duration in milliseconds
+            const duration = 750;
+
+            // Select or create SVG
+            let svg = d3.select('#chart').select('svg');
+            if (svg.empty()) {
+                svg = d3.select('#chart')
+                    .append('svg')
+                    .attr('width', width)
+                    .attr('height', height);
+
+                svg.append('g')
+                    .attr('class', 'chart-group')
+                    .attr('transform', `translate(${width/2},${height/2})`);
+            } else {
+                svg.attr('width', width)
+                    .attr('height', height);
+
+                svg.select('.chart-group')
+                    .attr('transform', `translate(${width/2},${height/2})`);
+            }
+
+            const g = svg.select('.chart-group');
 
             // Update path display
             const pathStr = currentPath.length === 0 ? '/' : '/' + currentPath.join('/');
@@ -470,14 +485,24 @@
             // Tooltip
             const tooltip = d3.select('#tooltip');
 
-            // Draw slices
-            const slices = svg.selectAll('path.slice')
-                .data(root.descendants().filter(d => d.depth > 0))
-                .enter()
+            // Bind data to slices using a key function for proper transitions
+            const slices = g.selectAll('path.slice')
+                .data(root.descendants().filter(d => d.depth > 0), d => d.data.name + '-' + d.depth);
+
+            // Exit: fade out and remove old slices
+            slices.exit()
+                .transition()
+                .duration(duration)
+                .style('opacity', 0)
+                .remove();
+
+            // Enter: create new slices with initial opacity 0
+            const slicesEnter = slices.enter()
                 .append('path')
                 .attr('class', 'slice')
-                .attr('d', arc)
                 .style('fill', d => color(d.data.name))
+                .style('opacity', 0)
+                .attr('d', arc)
                 .on('mouseover', function(event, d) {
                     const percentage = ((d.value / root.value) * 100).toFixed(1);
                     tooltip
@@ -500,9 +525,48 @@
                     }
                 });
 
+            // Update: transition existing slices + new slices
+            slicesEnter.merge(slices)
+                .transition()
+                .duration(duration)
+                .attr('d', arc)
+                .style('fill', d => color(d.data.name))
+                .style('opacity', 1);
+
             // Center circle (for going up)
-            const centerGroup = svg.append('g')
-                .attr('class', 'center-group')
+            let centerGroup = g.select('.center-group');
+            if (centerGroup.empty()) {
+                centerGroup = g.append('g')
+                    .attr('class', 'center-group');
+
+                centerGroup.append('circle')
+                    .attr('class', 'center-circle')
+                    .attr('r', 60);
+
+                centerGroup.append('text')
+                    .attr('class', 'center-text center-name')
+                    .attr('text-anchor', 'middle')
+                    .attr('dy', '-0.5em')
+                    .style('font-size', '18px')
+                    .style('font-weight', 'bold');
+
+                centerGroup.append('text')
+                    .attr('class', 'center-text center-size')
+                    .attr('text-anchor', 'middle')
+                    .attr('dy', '1.2em')
+                    .style('font-size', '12px');
+
+                centerGroup.append('text')
+                    .attr('class', 'center-text center-up')
+                    .attr('text-anchor', 'middle')
+                    .attr('dy', '2.8em')
+                    .style('font-size', '11px')
+                    .style('fill', '#3498db')
+                    .text('← Go Up');
+            }
+
+            // Update center group
+            centerGroup
                 .style('cursor', currentPath.length > 0 ? 'pointer' : 'default')
                 .on('click', function(event) {
                     if (currentPath.length > 0) {
@@ -510,36 +574,36 @@
                     }
                 });
 
-            centerGroup.append('circle')
-                .attr('class', 'center-circle')
-                .attr('r', 60)
+            // Animate center circle
+            centerGroup.select('.center-circle')
+                .transition()
+                .duration(duration)
                 .style('fill', currentPath.length > 0 ? '#ecf0f1' : '#bdc3c7');
 
-            // Center text
-            centerGroup.append('text')
-                .attr('class', 'center-text')
-                .attr('text-anchor', 'middle')
-                .attr('dy', '-0.5em')
-                .style('font-size', '18px')
-                .style('font-weight', 'bold')
+            // Update center text with fade transition
+            centerGroup.select('.center-name')
+                .transition()
+                .duration(duration / 2)
+                .style('opacity', 0)
+                .transition()
+                .duration(duration / 2)
+                .style('opacity', 1)
                 .text(data.name);
 
-            centerGroup.append('text')
-                .attr('class', 'center-text')
-                .attr('text-anchor', 'middle')
-                .attr('dy', '1.2em')
-                .style('font-size', '12px')
+            centerGroup.select('.center-size')
+                .transition()
+                .duration(duration / 2)
+                .style('opacity', 0)
+                .transition()
+                .duration(duration / 2)
+                .style('opacity', 1)
                 .text(formatBytes(data.totalValue || data.value));
 
-            if (currentPath.length > 0) {
-                centerGroup.append('text')
-                    .attr('class', 'center-text')
-                    .attr('text-anchor', 'middle')
-                    .attr('dy', '2.8em')
-                    .style('font-size', '11px')
-                    .style('fill', '#3498db')
-                    .text('← Go Up');
-            }
+            // Show/hide "Go Up" text
+            centerGroup.select('.center-up')
+                .transition()
+                .duration(duration)
+                .style('opacity', currentPath.length > 0 ? 1 : 0);
         }
 
         function drillDown(node) {
