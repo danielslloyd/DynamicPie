@@ -237,6 +237,30 @@
         .instructions strong {
             color: #2c3e50;
         }
+
+        .copy-btn {
+            position: absolute;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: #27ae60;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 14px;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.2);
+            z-index: 5;
+        }
+
+        .copy-btn:hover {
+            background: #229954;
+        }
+
+        .copy-btn:active {
+            transform: translateX(-50%) scale(0.95);
+        }
     </style>
 </head>
 <body>
@@ -270,6 +294,7 @@
 
         <div class="chart-area">
             <button class="expand-btn" onclick="togglePanel()">▶ Show Data</button>
+            <button class="copy-btn" onclick="copyToPowerPoint()">📋 Copy to PowerPoint</button>
             <div class="path-display" id="pathDisplay">/</div>
             <div id="chart"></div>
             <div class="instructions">
@@ -285,6 +310,84 @@
         let currentPath = [];
         let hierarchicalData = null;
         let panelWidth = 500;
+
+        // Color palette management
+        const baseColorPalette = [
+            '#e74c3c', // Red
+            '#3498db', // Blue
+            '#2ecc71', // Green
+            '#f39c12', // Orange
+            '#9b59b6', // Purple
+            '#1abc9c', // Turquoise
+            '#e67e22', // Dark Orange
+            '#34495e', // Dark Blue Gray
+            '#16a085', // Dark Turquoise
+            '#27ae60', // Dark Green
+            '#2980b9', // Dark Blue
+            '#8e44ad', // Dark Purple
+            '#c0392b', // Dark Red
+            '#d35400', // Burnt Orange
+            '#7f8c8d', // Gray
+        ];
+
+        // Function to convert hex to RGB
+        function hexToRgb(hex) {
+            const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
+            return result ? {
+                r: parseInt(result[1], 16),
+                g: parseInt(result[2], 16),
+                b: parseInt(result[3], 16)
+            } : null;
+        }
+
+        // Function to convert RGB to hex
+        function rgbToHex(r, g, b) {
+            return "#" + ((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1);
+        }
+
+        // Function to create a faded version of a color
+        function fadeColor(hexColor, fadeLevel) {
+            const rgb = hexToRgb(hexColor);
+            if (!rgb) return hexColor;
+
+            // Blend with white based on fade level (0 = original, 1 = very light)
+            const fadeFactor = fadeLevel * 0.7; // Max 70% fade to keep some color
+            const r = Math.round(rgb.r + (255 - rgb.r) * fadeFactor);
+            const g = Math.round(rgb.g + (255 - rgb.g) * fadeFactor);
+            const b = Math.round(rgb.b + (255 - rgb.b) * fadeFactor);
+
+            return rgbToHex(r, g, b);
+        }
+
+        // Get color for a node based on its hierarchy
+        function getNodeColor(node) {
+            // Find the root ancestor (level 1 node)
+            let current = node;
+            const ancestors = [current];
+
+            while (current.parent && current.parent.depth > 0) {
+                current = current.parent;
+                ancestors.unshift(current);
+            }
+
+            // The first ancestor (after root) determines the base color
+            const rootAncestor = ancestors[0];
+
+            // Assign color based on index at level 1
+            let siblingIndex = 0;
+            if (rootAncestor && rootAncestor.parent) {
+                siblingIndex = rootAncestor.parent.children.indexOf(rootAncestor);
+            }
+
+            const baseColor = baseColorPalette[siblingIndex % baseColorPalette.length];
+
+            // Calculate fade level based on depth within this branch
+            // depth 1 = no fade, depth 2 = slight fade, depth 3+ = more fade
+            const depthInBranch = node.depth - 1;
+            const fadeLevel = Math.min(depthInBranch * 0.25, 0.75);
+
+            return fadeColor(baseColor, fadeLevel);
+        }
 
         // Initialize
         document.getElementById('dataPanel').style.width = panelWidth + 'px';
@@ -455,9 +558,6 @@
             const pathStr = currentPath.length === 0 ? '/' : '/' + currentPath.join('/');
             document.getElementById('pathDisplay').textContent = pathStr;
 
-            // Color scale
-            const color = d3.scaleOrdinal(d3.schemeSet3);
-
             // Create partition layout
             const partition = d3.partition()
                 .size([2 * Math.PI, radius]);
@@ -500,7 +600,7 @@
             const slicesEnter = slices.enter()
                 .append('path')
                 .attr('class', 'slice')
-                .style('fill', d => color(d.data.name))
+                .style('fill', d => getNodeColor(d))
                 .style('opacity', 0)
                 .attr('d', arc)
                 .on('mouseover', function(event, d) {
@@ -530,7 +630,7 @@
                 .transition()
                 .duration(duration)
                 .attr('d', arc)
-                .style('fill', d => color(d.data.name))
+                .style('fill', d => getNodeColor(d))
                 .style('opacity', 1);
 
             // Center circle (for going up)
@@ -623,6 +723,78 @@
             }
 
             renderChart(current);
+        }
+
+        // Copy chart to clipboard for PowerPoint
+        async function copyToPowerPoint() {
+            try {
+                const svg = document.querySelector('#chart svg');
+                if (!svg) {
+                    alert('No chart to copy!');
+                    return;
+                }
+
+                // Get SVG dimensions
+                const svgData = new XMLSerializer().serializeToString(svg);
+                const canvas = document.createElement('canvas');
+                const ctx = canvas.getContext('2d');
+                const img = new Image();
+
+                // Set canvas size to match SVG
+                const svgRect = svg.getBoundingClientRect();
+                canvas.width = svgRect.width;
+                canvas.height = svgRect.height;
+
+                // Create a blob from SVG
+                const svgBlob = new Blob([svgData], { type: 'image/svg+xml;charset=utf-8' });
+                const url = URL.createObjectURL(svgBlob);
+
+                img.onload = async function() {
+                    // Draw white background
+                    ctx.fillStyle = 'white';
+                    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+                    // Draw the image
+                    ctx.drawImage(img, 0, 0);
+                    URL.revokeObjectURL(url);
+
+                    // Convert canvas to blob
+                    canvas.toBlob(async (blob) => {
+                        try {
+                            // Copy to clipboard
+                            await navigator.clipboard.write([
+                                new ClipboardItem({
+                                    'image/png': blob
+                                })
+                            ]);
+
+                            // Visual feedback
+                            const btn = document.querySelector('.copy-btn');
+                            const originalText = btn.textContent;
+                            btn.textContent = '✓ Copied!';
+                            btn.style.background = '#27ae60';
+
+                            setTimeout(() => {
+                                btn.textContent = originalText;
+                                btn.style.background = '';
+                            }, 2000);
+                        } catch (err) {
+                            console.error('Failed to copy:', err);
+                            alert('Failed to copy to clipboard. Your browser may not support this feature.');
+                        }
+                    }, 'image/png');
+                };
+
+                img.onerror = function() {
+                    console.error('Failed to load SVG image');
+                    alert('Failed to convert chart to image.');
+                };
+
+                img.src = url;
+            } catch (err) {
+                console.error('Error copying to clipboard:', err);
+                alert('Failed to copy chart. Error: ' + err.message);
+            }
         }
 
         // Handle window resize
