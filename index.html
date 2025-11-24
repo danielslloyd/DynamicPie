@@ -220,6 +220,13 @@
             opacity: 0.8;
         }
 
+        text.arc-label {
+            font-size: 11px;
+            font-weight: 500;
+            pointer-events: none;
+            user-select: none;
+        }
+
         .instructions {
             position: absolute;
             bottom: 20px;
@@ -298,7 +305,7 @@
             <div class="path-display" id="pathDisplay">/</div>
             <div id="chart"></div>
             <div class="instructions">
-                <strong>Click</strong> on slices to drill down • <strong>Click center circle</strong> to go up one level
+                <strong>Click</strong> on any slice to zoom in • <strong>Click the same slice again</strong> or <strong>center circle</strong> to zoom out
             </div>
         </div>
     </div>
@@ -310,8 +317,9 @@
         let currentPath = [];
         let hierarchicalData = null;
         let panelWidth = 500;
+        let currentRoot = null; // Track the current zoomed root
 
-        // Color palette management
+        // Color palette - base colors for leaf nodes
         const baseColorPalette = [
             '#e74c3c', // Red
             '#3498db', // Blue
@@ -330,7 +338,7 @@
             '#7f8c8d', // Gray
         ];
 
-        // Function to convert hex to RGB
+        // Color utility functions
         function hexToRgb(hex) {
             const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
             return result ? {
@@ -340,53 +348,94 @@
             } : null;
         }
 
-        // Function to convert RGB to hex
         function rgbToHex(r, g, b) {
             return "#" + ((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1);
         }
 
-        // Function to create a faded version of a color
-        function fadeColor(hexColor, fadeLevel) {
-            const rgb = hexToRgb(hexColor);
-            if (!rgb) return hexColor;
+        function rgbToHsl(r, g, b) {
+            r /= 255; g /= 255; b /= 255;
+            const max = Math.max(r, g, b), min = Math.min(r, g, b);
+            let h, s, l = (max + min) / 2;
 
-            // Blend with white based on fade level (0 = original, 1 = very light)
-            const fadeFactor = fadeLevel * 0.7; // Max 70% fade to keep some color
-            const r = Math.round(rgb.r + (255 - rgb.r) * fadeFactor);
-            const g = Math.round(rgb.g + (255 - rgb.g) * fadeFactor);
-            const b = Math.round(rgb.b + (255 - rgb.b) * fadeFactor);
-
-            return rgbToHex(r, g, b);
+            if (max === min) {
+                h = s = 0;
+            } else {
+                const d = max - min;
+                s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+                switch (max) {
+                    case r: h = ((g - b) / d + (g < b ? 6 : 0)) / 6; break;
+                    case g: h = ((b - r) / d + 2) / 6; break;
+                    case b: h = ((r - g) / d + 4) / 6; break;
+                }
+            }
+            return { h: h * 360, s: s * 100, l: l * 100 };
         }
 
-        // Get color for a node based on its hierarchy
-        function getNodeColor(node) {
-            // Find the root ancestor (level 1 node)
-            let current = node;
-            const ancestors = [current];
+        function hslToRgb(h, s, l) {
+            h /= 360; s /= 100; l /= 100;
+            let r, g, b;
 
-            while (current.parent && current.parent.depth > 0) {
-                current = current.parent;
-                ancestors.unshift(current);
+            if (s === 0) {
+                r = g = b = l;
+            } else {
+                const hue2rgb = (p, q, t) => {
+                    if (t < 0) t += 1;
+                    if (t > 1) t -= 1;
+                    if (t < 1/6) return p + (q - p) * 6 * t;
+                    if (t < 1/2) return q;
+                    if (t < 2/3) return p + (q - p) * (2/3 - t) * 6;
+                    return p;
+                };
+                const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+                const p = 2 * l - q;
+                r = hue2rgb(p, q, h + 1/3);
+                g = hue2rgb(p, q, h);
+                b = hue2rgb(p, q, h - 1/3);
             }
+            return { r: Math.round(r * 255), g: Math.round(g * 255), b: Math.round(b * 255) };
+        }
 
-            // The first ancestor (after root) determines the base color
-            const rootAncestor = ancestors[0];
+        function brightness(rgb) {
+            return rgb.r * 0.299 + rgb.g * 0.587 + rgb.b * 0.114;
+        }
 
-            // Assign color based on index at level 1
-            let siblingIndex = 0;
-            if (rootAncestor && rootAncestor.parent) {
-                siblingIndex = rootAncestor.parent.children.indexOf(rootAncestor);
+        // Assign colors to all nodes in the hierarchy
+        function assignColors(node, colorIndex = 0) {
+            if (!node.children || node.children.length === 0) {
+                // Leaf node - use stored color or assign from palette
+                if (!node.color) {
+                    node.color = baseColorPalette[colorIndex % baseColorPalette.length];
+                }
+                return node.color;
+            } else {
+                // Assign colors to children first
+                node.children.forEach((child, i) => {
+                    assignColors(child, i);
+                });
+
+                // Parent node - average children's colors in HSL space
+                const childColors = node.children.map(child => {
+                    const rgb = hexToRgb(child.color);
+                    return rgbToHsl(rgb.r, rgb.g, rgb.b);
+                });
+
+                let avgH = childColors.reduce((sum, hsl) => sum + hsl.h, 0) / childColors.length;
+                let avgS = childColors.reduce((sum, hsl) => sum + hsl.s, 0) / childColors.length;
+                let avgL = childColors.reduce((sum, hsl) => sum + hsl.l, 0) / childColors.length;
+
+                // Apply coffee wheel adjustments
+                avgS = Math.min(100, avgS * 1.2);
+                avgL = avgL / 1.2;
+
+                const rgb = hslToRgb(avgH, avgS, avgL);
+                node.color = rgbToHex(rgb.r, rgb.g, rgb.b);
+                return node.color;
             }
+        }
 
-            const baseColor = baseColorPalette[siblingIndex % baseColorPalette.length];
-
-            // Calculate fade level based on depth within this branch
-            // depth 1 = no fade, depth 2 = slight fade, depth 3+ = more fade
-            const depthInBranch = node.depth - 1;
-            const fadeLevel = Math.min(depthInBranch * 0.25, 0.75);
-
-            return fadeColor(baseColor, fadeLevel);
+        // Get color for a d3 hierarchy node
+        function getNodeColor(d3Node) {
+            return d3Node.data.color || '#cccccc';
         }
 
         // Initialize
@@ -505,6 +554,7 @@
             }
 
             calculateTotalValues(root);
+            assignColors(root);
             return root;
         }
 
@@ -512,6 +562,7 @@
             const data = getTableData();
             hierarchicalData = buildHierarchy(data);
             currentPath = [];
+            currentRoot = null;
             renderChart(hierarchicalData);
         }
 
@@ -523,15 +574,16 @@
             return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
         }
 
-        function renderChart(data, isDrillDown = false, drilledNode = null) {
+        function renderChart(data) {
             const container = document.getElementById('chart');
-
             const width = container.clientWidth;
             const height = container.clientHeight;
             const radius = Math.min(width, height) / 2 - 40;
+            const duration = 1000;
 
-            // Transition duration in milliseconds
-            const duration = 750;
+            // Update path display
+            const pathStr = currentPath.length === 0 ? '/' : '/' + currentPath.join('/');
+            document.getElementById('pathDisplay').textContent = pathStr;
 
             // Select or create SVG
             let svg = d3.select('#chart').select('svg');
@@ -545,22 +597,19 @@
                     .attr('class', 'chart-group')
                     .attr('transform', `translate(${width/2},${height/2})`);
             } else {
-                svg.attr('width', width)
-                    .attr('height', height);
-
+                svg.attr('width', width).attr('height', height);
                 svg.select('.chart-group')
                     .attr('transform', `translate(${width/2},${height/2})`);
             }
 
             const g = svg.select('.chart-group');
 
-            // Update path display
-            const pathStr = currentPath.length === 0 ? '/' : '/' + currentPath.join('/');
-            document.getElementById('pathDisplay').textContent = pathStr;
+            // Create scales - key to coffee wheel smooth zooming
+            const x = d3.scaleLinear().range([0, 2 * Math.PI]);
+            const y = d3.scalePow().exponent(1.3).range([0, radius]);
 
             // Create partition layout
-            const partition = d3.partition()
-                .size([2 * Math.PI, radius]);
+            const partition = d3.partition();
 
             const root = d3.hierarchy(data)
                 .sum(d => d.value)
@@ -568,268 +617,168 @@
 
             partition(root);
 
-            // Arc generator for multi-level rings
+            // Set initial currentRoot if not set
+            if (!currentRoot) {
+                currentRoot = root;
+            }
+
+            // Arc generator using scales
             const arc = d3.arc()
-                .startAngle(d => d.x0)
-                .endAngle(d => d.x1)
-                .innerRadius(d => {
-                    // Center circle is smaller, then rings expand outward
-                    if (d.depth === 0) return 0;
-                    return 60 + (d.depth - 1) * ((radius - 60) / Math.max(root.height, 1));
-                })
-                .outerRadius(d => {
-                    if (d.depth === 0) return 60;
-                    return 60 + d.depth * ((radius - 60) / Math.max(root.height, 1));
-                });
+                .startAngle(d => Math.max(0, Math.min(2 * Math.PI, x(d.x0))))
+                .endAngle(d => Math.max(0, Math.min(2 * Math.PI, x(d.x1))))
+                .innerRadius(d => Math.max(0, y(d.y0)))
+                .outerRadius(d => Math.max(0, y(d.y1)));
 
             // Tooltip
             const tooltip = d3.select('#tooltip');
 
-            // Bind data to slices using a key function for proper transitions
-            const slices = g.selectAll('path.slice')
-                .data(root.descendants().filter(d => d.depth > 0), d => d.data.name + '-' + d.depth);
-
-            if (isDrillDown && drilledNode) {
-                // STRETCH ANIMATION FOR DRILL-DOWN
-
-                // Get the parent node (before drill-down) to find the original angles
-                let originalStartAngle = 0;
-                let originalEndAngle = 0;
-                let angleSpan = 0;
-
-                // The drilledNode has the data about its position in the parent chart
-                if (drilledNode.x0 !== undefined && drilledNode.x1 !== undefined) {
-                    originalStartAngle = drilledNode.x0;
-                    originalEndAngle = drilledNode.x1;
-                    angleSpan = originalEndAngle - originalStartAngle;
+            // Helper to check if node is parent of another
+            function isParentOf(p, c) {
+                if (p === c) return true;
+                if (p.children) {
+                    return p.children.some(d => isParentOf(d, c));
                 }
-
-                // Exit: make old slices disappear immediately
-                slices.exit()
-                    .transition()
-                    .duration(duration * 0.2)
-                    .style('opacity', 0)
-                    .remove();
-
-                // Hide all existing slices (siblings of the drilled node)
-                slices
-                    .transition()
-                    .duration(duration * 0.2)
-                    .style('opacity', 0)
-                    .remove();
-
-                // Enter: create new slices (children) with proportional angles
-                const slicesEnter = slices.enter()
-                    .append('path')
-                    .attr('class', 'slice')
-                    .style('fill', d => getNodeColor(d))
-                    .style('opacity', 0)
-                    .attr('d', d => {
-                        // Start with proportional angles within the drilled slice's span
-                        // Map the child's angle range from [0, 2π] to the parent's [originalStartAngle, originalEndAngle]
-                        const childSpan = d.x1 - d.x0;
-                        const childStart = d.x0;
-
-                        const mappedStart = originalStartAngle + (childStart / (2 * Math.PI)) * angleSpan;
-                        const mappedEnd = originalStartAngle + ((childStart + childSpan) / (2 * Math.PI)) * angleSpan;
-
-                        const initialArc = d3.arc()
-                            .startAngle(mappedStart)
-                            .endAngle(mappedEnd)
-                            .innerRadius(d.depth === 0 ? 0 : 60 + (d.depth - 1) * ((radius - 60) / Math.max(root.height, 1)))
-                            .outerRadius(d.depth === 0 ? 60 : 60 + d.depth * ((radius - 60) / Math.max(root.height, 1)));
-
-                        return initialArc(d);
-                    })
-                    .on('mouseover', function(event, d) {
-                        const percentage = ((d.value / root.value) * 100).toFixed(1);
-                        tooltip
-                            .style('opacity', 1)
-                            .html(`
-                                <strong>${d.data.name}</strong><br>
-                                Size: ${formatBytes(d.value)}<br>
-                                ${percentage}% of total
-                            `)
-                            .style('left', (event.pageX + 10) + 'px')
-                            .style('top', (event.pageY - 10) + 'px');
-                    })
-                    .on('mouseout', function() {
-                        tooltip.style('opacity', 0);
-                    })
-                    .on('click', function(event, d) {
-                        event.stopPropagation();
-                        if (d.children && d.children.length > 0) {
-                            drillDown(d);
-                        }
-                    });
-
-                // Phase 1: Stretch new slices from parent's angle span to their full positions
-                slicesEnter
-                    .style('opacity', 1)
-                    .transition()
-                    .duration(duration * 0.6)
-                    .attrTween('d', function(d) {
-                        // Map from compressed angles (within parent's span) to full circle positions
-                        const childSpan = d.x1 - d.x0;
-                        const childStart = d.x0;
-                        const mappedStart = originalStartAngle + (childStart / (2 * Math.PI)) * angleSpan;
-                        const mappedEnd = originalStartAngle + ((childStart + childSpan) / (2 * Math.PI)) * angleSpan;
-
-                        const interpolateStart = d3.interpolate(mappedStart, d.x0);
-                        const interpolateEnd = d3.interpolate(mappedEnd, d.x1);
-
-                        return function(t) {
-                            const tempArc = d3.arc()
-                                .startAngle(interpolateStart(t))
-                                .endAngle(interpolateEnd(t))
-                                .innerRadius(d.depth === 0 ? 0 : 60 + (d.depth - 1) * ((radius - 60) / Math.max(root.height, 1)))
-                                .outerRadius(d.depth === 0 ? 60 : 60 + d.depth * ((radius - 60) / Math.max(root.height, 1)));
-                            return tempArc(d);
-                        };
-                    })
-                    .transition()
-                    .duration(duration * 0.3)
-                    .attr('d', arc);
-
-            } else {
-                // NORMAL FADE ANIMATION (for going up or initial render)
-
-                // Exit: fade out and remove old slices
-                slices.exit()
-                    .transition()
-                    .duration(duration)
-                    .style('opacity', 0)
-                    .remove();
-
-                // Enter: create new slices with initial opacity 0
-                const slicesEnter = slices.enter()
-                    .append('path')
-                    .attr('class', 'slice')
-                    .style('fill', d => getNodeColor(d))
-                    .style('opacity', 0)
-                    .attr('d', arc)
-                    .on('mouseover', function(event, d) {
-                        const percentage = ((d.value / root.value) * 100).toFixed(1);
-                        tooltip
-                            .style('opacity', 1)
-                            .html(`
-                                <strong>${d.data.name}</strong><br>
-                                Size: ${formatBytes(d.value)}<br>
-                                ${percentage}% of total
-                            `)
-                            .style('left', (event.pageX + 10) + 'px')
-                            .style('top', (event.pageY - 10) + 'px');
-                    })
-                    .on('mouseout', function() {
-                        tooltip.style('opacity', 0);
-                    })
-                    .on('click', function(event, d) {
-                        event.stopPropagation();
-                        if (d.children && d.children.length > 0) {
-                            drillDown(d);
-                        }
-                    });
-
-                // Update: transition existing slices + new slices
-                slicesEnter.merge(slices)
-                    .transition()
-                    .duration(duration)
-                    .attr('d', arc)
-                    .style('fill', d => getNodeColor(d))
-                    .style('opacity', 1);
+                return false;
             }
 
-            // Center circle (for going up)
+            // Helper to find max y value
+            function maxY(d) {
+                return d.children ? Math.max(...d.children.map(maxY)) : d.y1;
+            }
+
+            // Click handler for zooming
+            function click(event, p) {
+                event.stopPropagation();
+
+                // If clicking on current root, zoom out
+                if (p === currentRoot && p.parent) {
+                    p = p.parent;
+                    currentPath.pop();
+                } else if (p !== currentRoot) {
+                    // Zoom into this node
+                    if (!isParentOf(p, currentRoot)) {
+                        // Rebuild path
+                        currentPath = [];
+                        let node = p;
+                        while (node.parent) {
+                            currentPath.unshift(node.data.name);
+                            node = node.parent;
+                        }
+                    } else if (p.depth > currentRoot.depth) {
+                        currentPath.push(p.data.name);
+                    }
+                }
+
+                currentRoot = p;
+
+                // Update path display
+                const pathStr = currentPath.length === 0 ? '/' : '/' + currentPath.join('/');
+                document.getElementById('pathDisplay').textContent = pathStr;
+
+                // Transition scales
+                x.domain([p.x0, p.x1]);
+                y.domain([p.y0, maxY(p)]).range([p.y0 ? 60 : 0, radius]);
+
+                // Transition all slices
+                const t = g.transition().duration(duration);
+
+                g.selectAll('path.slice')
+                    .transition(t)
+                    .attrTween('d', d => () => arc(d))
+                    .style('opacity', d => isParentOf(p, d) ? 1 : 0);
+
+                g.selectAll('text.arc-label')
+                    .transition(t)
+                    .attrTween('transform', d => () => labelTransform(d))
+                    .style('opacity', d => isParentOf(p, d) && d !== p ? 1 : 0);
+            }
+
+            // Label positioning with rotation
+            function labelTransform(d) {
+                const angle = x(d.x0 + (d.x1 - d.x0) / 2) * 180 / Math.PI - 90;
+                const radius = Math.max(0, y(d.y0)) + 10;
+                const rotate = angle > 90 ? angle + 180 : angle;
+                return `translate(${radius * Math.cos((angle - 90) * Math.PI / 180)},${radius * Math.sin((angle - 90) * Math.PI / 180)}) rotate(${rotate})`;
+            }
+
+            // Get text color based on background brightness
+            function getTextColor(d) {
+                const color = getNodeColor(d);
+                const rgb = hexToRgb(color);
+                const bright = brightness(rgb);
+                return bright > 125 ? '#000' : '#eee';
+            }
+
+            // Bind data
+            const slices = g.selectAll('path.slice')
+                .data(root.descendants().filter(d => d.depth > 0))
+                .join('path')
+                .attr('class', 'slice')
+                .style('fill', d => getNodeColor(d))
+                .attr('d', arc)
+                .style('opacity', d => isParentOf(currentRoot, d) ? 1 : 0)
+                .on('click', click)
+                .on('mouseover', function(event, d) {
+                    const percentage = ((d.value / root.value) * 100).toFixed(1);
+                    tooltip
+                        .style('opacity', 1)
+                        .html(`
+                            <strong>${d.data.name}</strong><br>
+                            Size: ${formatBytes(d.value)}<br>
+                            ${percentage}% of total
+                        `)
+                        .style('left', (event.pageX + 10) + 'px')
+                        .style('top', (event.pageY - 10) + 'px');
+                })
+                .on('mouseout', function() {
+                    tooltip.style('opacity', 0);
+                });
+
+            // Labels
+            const labels = g.selectAll('text.arc-label')
+                .data(root.descendants().filter(d => d.depth > 0))
+                .join('text')
+                .attr('class', 'arc-label')
+                .attr('transform', labelTransform)
+                .attr('text-anchor', d => {
+                    const angle = x(d.x0 + (d.x1 - d.x0) / 2);
+                    return angle > Math.PI ? 'end' : 'start';
+                })
+                .style('fill', d => getTextColor(d))
+                .style('opacity', d => isParentOf(currentRoot, d) && d !== currentRoot ? 1 : 0)
+                .text(d => d.data.name);
+
+            // Center circle
             let centerGroup = g.select('.center-group');
             if (centerGroup.empty()) {
-                centerGroup = g.append('g')
-                    .attr('class', 'center-group');
-
+                centerGroup = g.append('g').attr('class', 'center-group');
                 centerGroup.append('circle')
                     .attr('class', 'center-circle')
-                    .attr('r', 60);
-
+                    .attr('r', 60)
+                    .style('fill', '#ecf0f1');
                 centerGroup.append('text')
                     .attr('class', 'center-text center-name')
                     .attr('text-anchor', 'middle')
                     .attr('dy', '-0.5em')
-                    .style('font-size', '18px')
+                    .style('font-size', '16px')
                     .style('font-weight', 'bold');
-
                 centerGroup.append('text')
                     .attr('class', 'center-text center-size')
                     .attr('text-anchor', 'middle')
                     .attr('dy', '1.2em')
                     .style('font-size', '12px');
-
-                centerGroup.append('text')
-                    .attr('class', 'center-text center-up')
-                    .attr('text-anchor', 'middle')
-                    .attr('dy', '2.8em')
-                    .style('font-size', '11px')
-                    .style('fill', '#3498db')
-                    .text('← Go Up');
             }
 
-            // Update center group
-            centerGroup
-                .style('cursor', currentPath.length > 0 ? 'pointer' : 'default')
-                .on('click', function(event) {
-                    if (currentPath.length > 0) {
-                        goUp();
-                    }
-                });
+            centerGroup.on('click', function(event) {
+                if (currentRoot.parent) {
+                    click(event, currentRoot);
+                }
+            });
 
-            // Animate center circle
-            centerGroup.select('.center-circle')
-                .transition()
-                .duration(duration)
-                .style('fill', currentPath.length > 0 ? '#ecf0f1' : '#bdc3c7');
-
-            // Update center text with fade transition
-            centerGroup.select('.center-name')
-                .transition()
-                .duration(duration / 2)
-                .style('opacity', 0)
-                .transition()
-                .duration(duration / 2)
-                .style('opacity', 1)
-                .text(data.name);
-
-            centerGroup.select('.center-size')
-                .transition()
-                .duration(duration / 2)
-                .style('opacity', 0)
-                .transition()
-                .duration(duration / 2)
-                .style('opacity', 1)
-                .text(formatBytes(data.totalValue || data.value));
-
-            // Show/hide "Go Up" text
-            centerGroup.select('.center-up')
-                .transition()
-                .duration(duration)
-                .style('opacity', currentPath.length > 0 ? 1 : 0);
+            centerGroup.select('.center-name').text(currentRoot.data.name);
+            centerGroup.select('.center-size').text(formatBytes(currentRoot.value));
         }
 
-        function drillDown(node) {
-            currentPath.push(node.data.name);
-            renderChart(node.data, true, node);
-        }
-
-        function goUp() {
-            if (currentPath.length === 0) return;
-
-            currentPath.pop();
-
-            // Navigate back through the hierarchy
-            let current = hierarchicalData;
-            for (let segment of currentPath) {
-                current = current.children.find(c => c.name === segment);
-            }
-
-            renderChart(current);
-        }
 
         // Generate PowerPoint-compatible shapes
         function generatePowerPointShapes() {
@@ -951,11 +900,7 @@
         // Handle window resize
         window.addEventListener('resize', () => {
             if (hierarchicalData) {
-                let current = hierarchicalData;
-                for (let segment of currentPath) {
-                    current = current.children.find(c => c.name === segment);
-                }
-                renderChart(current);
+                renderChart(hierarchicalData);
             }
         });
     </script>
