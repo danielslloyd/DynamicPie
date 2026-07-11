@@ -3,279 +3,391 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Multi-Level Pie Chart Visualizer</title>
+    <title>Dynamic Pie — Hierarchical Sunburst Visualizer</title>
     <script src="https://d3js.org/d3.v7.min.js"></script>
     <style>
-        * {
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
+        :root {
+            --bg: #eef1f5;
+            --panel: #ffffff;
+            --ink: #1f2a37;
+            --ink-soft: #55627a;
+            --ink-faint: #8a93a6;
+            --line: #e3e7ee;
+            --line-soft: #eef1f6;
+            --brand: #3b82f6;
+            --brand-dark: #2563eb;
+            --header: #1e293b;
+            --header-soft: #334155;
+            --good: #10b981;
+            --good-dark: #059669;
+            --radius: 10px;
+            --shadow: 0 6px 24px rgba(15, 23, 42, 0.08);
+            --shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.06);
         }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; }
 
         body {
             font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
             height: 100vh;
             overflow: hidden;
-            background: #f5f5f5;
+            background: var(--bg);
+            color: var(--ink);
         }
 
-        .container {
-            display: flex;
-            height: 100vh;
-        }
+        .container { display: flex; height: 100vh; }
 
+        /* ---------- Side panels ---------- */
         .panel {
-            background: white;
-            box-shadow: 2px 0 10px rgba(0,0,0,0.1);
-            transition: width 0.3s ease;
+            background: var(--panel);
+            display: flex;
+            flex-direction: column;
+            transition: width 0.28s cubic-bezier(.4,0,.2,1);
             overflow: hidden;
             z-index: 10;
+            flex-shrink: 0;
         }
-
-        .panel.collapsed {
-            width: 0 !important;
-        }
+        .panel.left  { box-shadow: 4px 0 24px rgba(15,23,42,0.06); }
+        .panel.right { box-shadow: -4px 0 24px rgba(15,23,42,0.06); }
+        .panel.collapsed { width: 0 !important; }
 
         .panel-header {
-            background: #2c3e50;
-            color: white;
-            padding: 15px;
+            background: var(--header);
+            color: #fff;
+            padding: 14px 16px;
             display: flex;
             justify-content: space-between;
             align-items: center;
+            flex-shrink: 0;
         }
-
         .panel-header h2 {
-            font-size: 18px;
-            font-weight: 500;
+            font-size: 15px;
+            font-weight: 600;
+            letter-spacing: .3px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
         }
-
-        .collapse-btn {
-            background: #34495e;
+        .icon-btn {
+            background: var(--header-soft);
             border: none;
-            color: white;
-            padding: 5px 12px;
+            color: #fff;
+            width: 28px; height: 28px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
             cursor: pointer;
-            border-radius: 3px;
+            border-radius: 6px;
             font-size: 14px;
+            line-height: 1;
         }
+        .icon-btn:hover { background: #475569; }
 
-        .collapse-btn:hover {
-            background: #445566;
-        }
+        /* ---------- Data editor ---------- */
+        .spreadsheet-container { padding: 12px; overflow: auto; flex: 1; }
 
-        .spreadsheet-container {
-            padding: 15px;
-            overflow: auto;
-            height: calc(100vh - 130px);
-        }
-
-        table {
-            width: 100%;
-            border-collapse: collapse;
-            background: white;
-        }
-
-        th {
-            background: #34495e;
-            color: white;
-            padding: 10px;
+        table { width: 100%; border-collapse: collapse; font-size: 13px; }
+        thead th {
+            background: var(--header-soft);
+            color: #fff;
+            padding: 8px 8px;
             text-align: left;
-            font-weight: 500;
+            font-weight: 600;
             position: sticky;
             top: 0;
             z-index: 5;
+            white-space: nowrap;
         }
-
-        td {
-            padding: 8px 10px;
-            border: 1px solid #ddd;
-        }
-
+        thead th:first-child { border-top-left-radius: 6px; }
+        thead th:last-child  { border-top-right-radius: 6px; }
+        td { padding: 3px; border: 1px solid var(--line); }
+        td.row-del { border: none; width: 26px; text-align: center; padding: 0; }
         td input {
             width: 100%;
             border: none;
-            padding: 4px;
-            font-size: 14px;
+            padding: 5px 6px;
+            font-size: 13px;
             font-family: inherit;
+            background: transparent;
+            color: var(--ink);
+            border-radius: 4px;
         }
-
-        td input:focus {
-            outline: 2px solid #3498db;
-            background: #f0f8ff;
+        td input:focus { outline: 2px solid var(--brand); background: #f0f7ff; }
+        tbody tr:hover { background: var(--line-soft); }
+        .del-btn {
+            background: none; border: none; color: var(--ink-faint);
+            cursor: pointer; font-size: 15px; line-height: 1; padding: 2px 4px;
         }
-
-        tr:hover {
-            background: #f9f9f9;
-        }
+        .del-btn:hover { color: #ef4444; }
 
         .controls {
-            padding: 15px;
-            border-top: 1px solid #ddd;
+            padding: 12px;
+            border-top: 1px solid var(--line);
             display: flex;
-            gap: 10px;
+            flex-wrap: wrap;
+            gap: 8px;
         }
 
         button {
-            background: #3498db;
-            color: white;
+            background: var(--brand);
+            color: #fff;
             border: none;
-            padding: 8px 16px;
-            border-radius: 3px;
+            padding: 8px 14px;
+            border-radius: 7px;
             cursor: pointer;
-            font-size: 14px;
+            font-size: 13px;
+            font-weight: 500;
+            transition: background .15s, transform .05s;
         }
+        button:hover { background: var(--brand-dark); }
+        button:active { transform: translateY(1px); }
+        button.secondary { background: #eef2f7; color: var(--ink-soft); }
+        button.secondary:hover { background: #e2e8f0; }
+        button.ghost { background: transparent; color: var(--ink-soft); padding: 6px 8px; }
+        button.ghost:hover { background: var(--line-soft); }
 
-        button:hover {
-            background: #2980b9;
-        }
-
-        button.secondary {
-            background: #95a5a6;
-        }
-
-        button.secondary:hover {
-            background: #7f8c8d;
-        }
-
+        /* ---------- Chart area ---------- */
         .chart-area {
             flex: 1;
             display: flex;
             flex-direction: column;
-            align-items: center;
-            justify-content: center;
             position: relative;
-            background: #fafafa;
+            background:
+                radial-gradient(circle at 50% 42%, #ffffff 0%, #eef1f5 70%);
+            min-width: 0;
         }
 
-        .expand-btn {
-            position: absolute;
-            top: 20px;
-            left: 20px;
-            z-index: 5;
-            display: none;
+        .topbar {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 12px 16px;
+            flex-shrink: 0;
+            z-index: 6;
         }
-
-        .panel.collapsed ~ .chart-area .expand-btn {
-            display: block;
-        }
-
-        #chart {
-            width: 100%;
-            height: 100%;
-        }
-
-        .path-display {
-            position: absolute;
-            top: 20px;
-            right: 20px;
-            background: white;
-            padding: 10px 20px;
-            border-radius: 5px;
-            box-shadow: 0 2px 5px rgba(0,0,0,0.1);
-            font-size: 14px;
-            color: #2c3e50;
-            max-width: 400px;
-            word-break: break-all;
-        }
-
-        .tooltip {
-            position: absolute;
-            background: rgba(0, 0, 0, 0.85);
-            color: white;
-            padding: 10px 15px;
-            border-radius: 5px;
-            pointer-events: none;
+        .breadcrumb {
+            flex: 1;
+            display: flex;
+            align-items: center;
+            gap: 2px;
+            flex-wrap: wrap;
             font-size: 13px;
-            line-height: 1.6;
-            opacity: 0;
-            transition: opacity 0.2s;
-            z-index: 100;
+            min-height: 30px;
         }
-
-        .center-text {
-            text-align: center;
-            font-size: 14px;
-            fill: #666;
+        .crumb {
+            background: #fff;
+            border: 1px solid var(--line);
+            color: var(--ink-soft);
+            padding: 4px 10px;
+            border-radius: 20px;
             cursor: pointer;
-            user-select: none;
+            box-shadow: var(--shadow-sm);
+            white-space: nowrap;
+            transition: all .15s;
         }
+        .crumb:hover { color: var(--brand-dark); border-color: var(--brand); }
+        .crumb.current { background: var(--brand); color: #fff; border-color: var(--brand); }
+        .crumb-sep { color: var(--ink-faint); margin: 0 1px; }
 
-        .center-circle {
+        .toolbar {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            flex-wrap: wrap;
+            justify-content: flex-end;
+        }
+        .toolbar select {
+            font-size: 12px;
+            padding: 6px 8px;
+            border: 1px solid var(--line);
+            border-radius: 7px;
+            background: #fff;
+            color: var(--ink-soft);
             cursor: pointer;
-            transition: fill 0.2s;
         }
-
-        .center-circle:hover {
-            fill: #e8e8e8;
-        }
-
-        path.slice {
+        .tool {
+            background: #fff;
+            border: 1px solid var(--line);
+            color: var(--ink-soft);
+            padding: 6px 10px;
+            border-radius: 7px;
+            font-size: 12px;
             cursor: pointer;
-            stroke: white;
-            stroke-width: 2;
+            box-shadow: var(--shadow-sm);
         }
+        .tool:hover { color: var(--brand-dark); border-color: var(--brand); background: #fff; }
+        .tool.primary { background: var(--good); color: #fff; border-color: var(--good); }
+        .tool.primary:hover { background: var(--good-dark); }
 
-        path.slice:hover {
-            opacity: 0.8;
-        }
-
-        text.arc-label {
-            font-size: 11px;
-            font-weight: 500;
-            pointer-events: none;
-            user-select: none;
-        }
+        #chart { flex: 1; width: 100%; min-height: 0; }
 
         .instructions {
             position: absolute;
-            bottom: 20px;
+            bottom: 16px;
             left: 50%;
             transform: translateX(-50%);
-            background: white;
-            padding: 15px 25px;
-            border-radius: 5px;
-            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
-            font-size: 13px;
-            color: #555;
+            background: rgba(255,255,255,0.92);
+            backdrop-filter: blur(4px);
+            padding: 9px 18px;
+            border-radius: 20px;
+            box-shadow: var(--shadow-sm);
+            font-size: 12.5px;
+            color: var(--ink-soft);
             text-align: center;
+            pointer-events: none;
         }
+        .instructions strong { color: var(--ink); }
 
-        .instructions strong {
-            color: #2c3e50;
-        }
-
-        .copy-btn {
-            position: absolute;
-            top: 20px;
-            left: 50%;
-            transform: translateX(-50%);
-            background: #27ae60;
-            color: white;
-            border: none;
-            padding: 10px 20px;
-            border-radius: 5px;
+        /* ---------- SVG slices ---------- */
+        path.slice {
             cursor: pointer;
-            font-size: 14px;
-            box-shadow: 0 2px 5px rgba(0,0,0,0.2);
-            z-index: 5;
+            stroke: #fff;
+            stroke-width: 1.5;
+            transition: opacity .35s ease, stroke .15s, stroke-width .15s;
         }
+        path.slice.faded { opacity: 0.22 !important; }
+        path.slice.high { stroke: #1e293b; stroke-width: 2.5; }
 
-        .copy-btn:hover {
-            background: #229954;
+        text.arc-label {
+            font-size: 11px;
+            font-weight: 600;
+            pointer-events: none;
+            user-select: none;
+            transition: opacity .35s ease;
         }
+        .center-circle { cursor: pointer; transition: fill .2s; }
+        .center-circle:hover { fill: #f1f5f9; }
+        .center-text { text-anchor: middle; pointer-events: none; user-select: none; }
 
-        .copy-btn:active {
-            transform: translateX(-50%) scale(0.95);
+        .tooltip {
+            position: fixed;
+            background: rgba(15, 23, 42, 0.94);
+            color: #fff;
+            padding: 9px 13px;
+            border-radius: 8px;
+            pointer-events: none;
+            font-size: 12.5px;
+            line-height: 1.55;
+            opacity: 0;
+            transition: opacity .15s;
+            z-index: 100;
+            box-shadow: 0 8px 24px rgba(0,0,0,.25);
+            max-width: 260px;
         }
+        .tooltip .tt-name { font-weight: 700; font-size: 13px; }
+        .tooltip .tt-swatch {
+            display: inline-block; width: 9px; height: 9px; border-radius: 2px;
+            margin-right: 5px; vertical-align: middle;
+        }
+        .tooltip .tt-row { color: #cbd5e1; }
+        .tooltip .tt-row b { color: #fff; font-weight: 600; }
+
+        /* ---------- File tree panel ---------- */
+        .tree-search {
+            padding: 10px 12px;
+            border-bottom: 1px solid var(--line);
+            flex-shrink: 0;
+        }
+        .tree-search input {
+            width: 100%;
+            padding: 8px 10px 8px 30px;
+            border: 1px solid var(--line);
+            border-radius: 7px;
+            font-size: 13px;
+            font-family: inherit;
+            background: var(--line-soft) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%238a93a6' stroke-width='2.5' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cline x1='21' y1='21' x2='16.65' y2='16.65'/%3E%3C/svg%3E") no-repeat 9px center;
+        }
+        .tree-search input:focus { outline: 2px solid var(--brand); background-color: #fff; }
+
+        .tree-container { flex: 1; overflow: auto; padding: 6px 4px 6px 6px; }
+
+        .tree-row {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            padding: 4px 8px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 13px;
+            position: relative;
+            user-select: none;
+        }
+        .tree-row:hover { background: var(--line-soft); }
+        .tree-row.focus { background: #e7f0ff; }
+        .tree-row.focus .tree-name { color: var(--brand-dark); font-weight: 600; }
+        .tree-row.hl { background: #fff7e6; }
+
+        .tree-caret {
+            width: 16px; height: 16px; flex-shrink: 0;
+            display: inline-flex; align-items: center; justify-content: center;
+            color: var(--ink-faint); font-size: 10px;
+            transition: transform .12s;
+        }
+        .tree-caret.open { transform: rotate(90deg); }
+        .tree-caret.leaf { visibility: hidden; }
+        .tree-swatch {
+            width: 11px; height: 11px; border-radius: 3px; flex-shrink: 0;
+            box-shadow: inset 0 0 0 1px rgba(0,0,0,.08);
+        }
+        .tree-name {
+            flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+            color: var(--ink);
+        }
+        .tree-badge {
+            font-size: 10px; color: var(--ink-faint);
+            background: var(--line-soft); border-radius: 10px;
+            padding: 1px 6px; flex-shrink: 0;
+        }
+        .tree-size { font-size: 11.5px; color: var(--ink-soft); flex-shrink: 0; font-variant-numeric: tabular-nums; }
+        .tree-pct  { font-size: 11px; color: var(--ink-faint); flex-shrink: 0; width: 40px; text-align: right; font-variant-numeric: tabular-nums; }
+        .tree-bar {
+            position: absolute; left: 0; bottom: 0; height: 2px;
+            background: var(--brand); opacity: .5; border-radius: 2px;
+        }
+        .tree-empty { padding: 20px; text-align: center; color: var(--ink-faint); font-size: 13px; }
+
+        .tree-stats {
+            border-top: 1px solid var(--line);
+            padding: 12px;
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 8px;
+            flex-shrink: 0;
+            background: var(--line-soft);
+        }
+        .stat { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+        .stat .k { font-size: 10.5px; color: var(--ink-faint); text-transform: uppercase; letter-spacing: .4px; }
+        .stat .v { font-size: 15px; font-weight: 700; color: var(--ink); margin-top: 2px; font-variant-numeric: tabular-nums; }
+
+        /* Floating show buttons when a panel is collapsed */
+        .show-tab {
+            position: absolute;
+            top: 12px;
+            z-index: 7;
+            background: #fff;
+            border: 1px solid var(--line);
+            color: var(--ink-soft);
+            padding: 7px 12px;
+            border-radius: 7px;
+            font-size: 12px;
+            cursor: pointer;
+            box-shadow: var(--shadow-sm);
+            display: none;
+        }
+        .show-tab:hover { color: var(--brand-dark); border-color: var(--brand); }
+        .show-tab.left  { left: 12px; }
+        .show-tab.right { right: 12px; }
+        .panel.left.collapsed  ~ .chart-area .show-tab.left  { display: block; }
+        .chart-area .show-tab.right.visible { display: block; }
     </style>
 </head>
 <body>
     <div class="container">
-        <div class="panel" id="dataPanel">
+        <!-- ===== Left: Data Editor ===== -->
+        <div class="panel left" id="dataPanel" style="width:440px">
             <div class="panel-header">
-                <h2>Data Editor</h2>
-                <button class="collapse-btn" onclick="togglePanel()">◀ Hide</button>
+                <h2>📊 Data Editor</h2>
+                <button class="icon-btn" title="Hide" onclick="togglePanel('dataPanel')">◀</button>
             </div>
             <div class="spreadsheet-container">
                 <table id="dataTable">
@@ -285,624 +397,801 @@
                             <th>Level 2</th>
                             <th>Level 3</th>
                             <th>Level 4</th>
-                            <th>Size (bytes)</th>
+                            <th>Size</th>
+                            <th></th>
                         </tr>
                     </thead>
-                    <tbody id="tableBody">
-                    </tbody>
+                    <tbody id="tableBody"></tbody>
                 </table>
             </div>
             <div class="controls">
-                <button onclick="addRow()">+ Add Row</button>
-                <button onclick="updateChart()">Update Chart</button>
-                <button class="secondary" onclick="loadSampleData()">Load Sample Data</button>
+                <button onclick="addRow()">+ Row</button>
+                <button onclick="updateChart()">Update</button>
+                <button class="secondary" onclick="loadSampleData()">Sample</button>
+                <button class="secondary" onclick="document.getElementById('importFile').click()">Import</button>
+                <input type="file" id="importFile" accept=".json,.csv" style="display:none" onchange="handleImport(event)">
             </div>
         </div>
 
+        <!-- ===== Center: Chart ===== -->
         <div class="chart-area">
-            <button class="expand-btn" onclick="togglePanel()">▶ Show Data</button>
-            <button class="copy-btn" onclick="copyToPowerPoint()">📋 Copy to PowerPoint</button>
-            <div class="path-display" id="pathDisplay">/</div>
-            <div id="chart"></div>
-            <div class="instructions">
-                <strong>Click</strong> on any slice to zoom in • <strong>Click the same slice again</strong> or <strong>center circle</strong> to zoom out
+            <button class="show-tab left" onclick="togglePanel('dataPanel')">📊 Data</button>
+            <button class="show-tab right" id="showTreeTab" onclick="togglePanel('treePanel')">🗂 Tree</button>
+
+            <div class="topbar">
+                <div class="breadcrumb" id="breadcrumb"></div>
+                <div class="toolbar">
+                    <select id="sortSelect" title="Sort order" onchange="applySort()">
+                        <option value="size-desc">Size ↓</option>
+                        <option value="size-asc">Size ↑</option>
+                        <option value="name-asc">Name A→Z</option>
+                        <option value="name-desc">Name Z→A</option>
+                    </select>
+                    <select id="themeSelect" title="Color theme" onchange="applyTheme()">
+                        <option value="spectrum">🌈 Spectrum</option>
+                        <option value="bold">🎯 Bold</option>
+                        <option value="pastel">🍬 Pastel</option>
+                        <option value="ocean">🌊 Ocean</option>
+                        <option value="sunset">🌅 Sunset</option>
+                    </select>
+                    <button class="tool" title="Download PNG" onclick="downloadPNG()">⬇ PNG</button>
+                    <button class="tool" title="Download SVG" onclick="downloadSVG()">⬇ SVG</button>
+                    <button class="tool" title="Export data as JSON" onclick="exportJSON()">JSON</button>
+                    <button class="tool" title="Export data as CSV" onclick="exportCSV()">CSV</button>
+                    <button class="tool primary" onclick="copyToPowerPoint()">📋 PowerPoint</button>
+                </div>
             </div>
+
+            <div id="chart"></div>
+
+            <div class="instructions">
+                <strong>Click</strong> a slice to zoom in • <strong>Center</strong> or <strong>breadcrumb</strong> to zoom out • <strong>Hover</strong> the tree to locate a slice
+            </div>
+        </div>
+
+        <!-- ===== Right: File Tree ===== -->
+        <div class="panel right" id="treePanel" style="width:340px">
+            <div class="panel-header">
+                <h2>🗂 File Tree</h2>
+                <div style="display:flex;gap:6px">
+                    <button class="icon-btn" title="Expand all" onclick="setAllExpanded(true)">⊕</button>
+                    <button class="icon-btn" title="Collapse all" onclick="setAllExpanded(false)">⊖</button>
+                    <button class="icon-btn" title="Hide" onclick="togglePanel('treePanel')">▶</button>
+                </div>
+            </div>
+            <div class="tree-search">
+                <input type="text" id="treeSearch" placeholder="Search files & folders…" oninput="renderTree()">
+            </div>
+            <div class="tree-container" id="treeContainer"></div>
+            <div class="tree-stats" id="treeStats"></div>
         </div>
     </div>
 
     <div class="tooltip" id="tooltip"></div>
 
     <script>
-        // Global state
-        let currentPath = [];
-        let hierarchicalData = null;
-        let panelWidth = 500;
-        let currentRoot = null; // Track the current zoomed root
+    /* =========================================================================
+       Dynamic Pie — hierarchical sunburst with proper per-branch color families,
+       a synced detail tree, breadcrumb navigation and import/export tools.
+       ========================================================================= */
 
-        // Color palette - base colors for leaf nodes
-        const baseColorPalette = [
-            '#e74c3c', // Red
-            '#3498db', // Blue
-            '#2ecc71', // Green
-            '#f39c12', // Orange
-            '#9b59b6', // Purple
-            '#1abc9c', // Turquoise
-            '#e67e22', // Dark Orange
-            '#34495e', // Dark Blue Gray
-            '#16a085', // Dark Turquoise
-            '#27ae60', // Dark Green
-            '#2980b9', // Dark Blue
-            '#8e44ad', // Dark Purple
-            '#c0392b', // Dark Red
-            '#d35400', // Burnt Orange
-            '#7f8c8d', // Gray
-        ];
+    // ---------- Global state ----------
+    let hierarchicalData = null;   // raw nested {name, children, value, color, id, totalValue}
+    let rootHierarchy = null;      // d3.hierarchy of the above
+    let focusId = '/';             // id of the currently zoomed node
+    let chartG = null;             // <g> holding slices, set by renderChart
+    const expandedIds = new Set(); // expanded tree node ids
+    let currentTheme = 'spectrum';
+    let currentSort = 'size-desc';
 
-        // Color utility functions
-        function hexToRgb(hex) {
-            const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
-            return result ? {
-                r: parseInt(result[1], 16),
-                g: parseInt(result[2], 16),
-                b: parseInt(result[3], 16)
-            } : null;
+    // ---------- Color themes ----------
+    // Each theme drives a root-down "color branching": every level-1 branch gets
+    // its own hue; descendants inherit that hue and fan out / shift lightness.
+    const THEMES = {
+        spectrum: { sat: 70, light: 52, lightStep: 7, satStep: 5, band: 34 },
+        bold:     { sat: 82, light: 47, lightStep: 8, satStep: 4, band: 28 },
+        pastel:   { sat: 52, light: 66, lightStep: 5, satStep: 3, band: 34, satDir: 1 },
+        ocean:    { sat: 62, light: 48, lightStep: 8, satStep: 5, band: 44, hueStart: 165, hueEnd: 265 },
+        sunset:   { sat: 76, light: 53, lightStep: 8, satStep: 4, band: 40, hueStart: -18, hueEnd: 62 },
+    };
+
+    // ---------- Color utilities ----------
+    function hexToRgb(hex) {
+        const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
+        return m ? { r: parseInt(m[1],16), g: parseInt(m[2],16), b: parseInt(m[3],16) } : { r:200,g:200,b:200 };
+    }
+    function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+    function hslToHex(h, s, l) {
+        h = ((h % 360) + 360) % 360; s = clamp(s,0,100)/100; l = clamp(l,0,100)/100;
+        const c = (1 - Math.abs(2*l - 1)) * s;
+        const x = c * (1 - Math.abs(((h/60) % 2) - 1));
+        const m = l - c/2;
+        let r=0,g=0,b=0;
+        if (h < 60)      { r=c; g=x; }
+        else if (h <120) { r=x; g=c; }
+        else if (h <180) { g=c; b=x; }
+        else if (h <240) { g=x; b=c; }
+        else if (h <300) { r=x; b=c; }
+        else             { r=c; b=x; }
+        const to = v => Math.round((v+m)*255).toString(16).padStart(2,'0');
+        return '#' + to(r) + to(g) + to(b);
+    }
+    function brightness(rgb) { return rgb.r*0.299 + rgb.g*0.587 + rgb.b*0.114; }
+    function readableText(hex) { return brightness(hexToRgb(hex)) > 145 ? '#1f2a37' : '#ffffff'; }
+
+    // ---------- Color branching (root-down) ----------
+    function assignColors(root, themeKey) {
+        const t = THEMES[themeKey] || THEMES.spectrum;
+        root.color = '#e5e9f0'; // neutral hub
+        // Skip any single-child chain so the first level that actually *branches*
+        // receives the distinct hue families (handles a redundant "/" root column).
+        let base = root;
+        while (base.children && base.children.length === 1) {
+            base = base.children[0];
+            base.color = '#dfe4ec';
         }
-
-        function rgbToHex(r, g, b) {
-            return "#" + ((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1);
-        }
-
-        function rgbToHsl(r, g, b) {
-            r /= 255; g /= 255; b /= 255;
-            const max = Math.max(r, g, b), min = Math.min(r, g, b);
-            let h, s, l = (max + min) / 2;
-
-            if (max === min) {
-                h = s = 0;
+        const kids = base.children || [];
+        const n = kids.length || 1;
+        kids.forEach((child, i) => {
+            let hue;
+            if (t.hueStart != null) {
+                hue = t.hueStart + (t.hueEnd - t.hueStart) * (n === 1 ? 0.5 : i / (n - 1));
             } else {
-                const d = max - min;
-                s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
-                switch (max) {
-                    case r: h = ((g - b) / d + (g < b ? 6 : 0)) / 6; break;
-                    case g: h = ((b - r) / d + 2) / 6; break;
-                    case b: h = ((r - g) / d + 4) / 6; break;
-                }
+                // even spread around the wheel, offset a touch off pure red
+                hue = 18 + (i / n) * 360;
             }
-            return { h: h * 360, s: s * 100, l: l * 100 };
+            colorBranch(child, hue, t.sat, t.light, 1, t);
+        });
+    }
+    function colorBranch(node, hue, sat, light, depth, t) {
+        node.color = hslToHex(hue, sat, light);
+        const kids = node.children || [];
+        if (!kids.length) return;
+        const band = t.band / depth;                 // hue fan narrows deeper in
+        const nextLight = clamp(light + t.lightStep, 22, 88);
+        const nextSat = clamp(sat + (t.satDir ? t.satStep : -t.satStep), 28, 96);
+        const n = kids.length;
+        kids.forEach((child, i) => {
+            const offset = n === 1 ? 0 : ((i / (n - 1)) - 0.5) * band;
+            colorBranch(child, hue + offset, nextSat, nextLight, depth + 1, t);
+        });
+    }
+
+    // ---------- Sorting ----------
+    function comparator() {
+        switch (currentSort) {
+            case 'size-asc':  return (a,b) => (a.totalValue||0) - (b.totalValue||0);
+            case 'name-asc':  return (a,b) => String(a.name).localeCompare(String(b.name));
+            case 'name-desc': return (a,b) => String(b.name).localeCompare(String(a.name));
+            default:          return (a,b) => (b.totalValue||0) - (a.totalValue||0);
         }
-
-        function hslToRgb(h, s, l) {
-            h /= 360; s /= 100; l /= 100;
-            let r, g, b;
-
-            if (s === 0) {
-                r = g = b = l;
-            } else {
-                const hue2rgb = (p, q, t) => {
-                    if (t < 0) t += 1;
-                    if (t > 1) t -= 1;
-                    if (t < 1/6) return p + (q - p) * 6 * t;
-                    if (t < 1/2) return q;
-                    if (t < 2/3) return p + (q - p) * (2/3 - t) * 6;
-                    return p;
-                };
-                const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
-                const p = 2 * l - q;
-                r = hue2rgb(p, q, h + 1/3);
-                g = hue2rgb(p, q, h);
-                b = hue2rgb(p, q, h - 1/3);
-            }
-            return { r: Math.round(r * 255), g: Math.round(g * 255), b: Math.round(b * 255) };
+    }
+    function sortTree(node) {
+        if (node.children && node.children.length) {
+            node.children.sort(comparator());
+            node.children.forEach(sortTree);
         }
+    }
 
-        function brightness(rgb) {
-            return rgb.r * 0.299 + rgb.g * 0.587 + rgb.b * 0.114;
+    // ---------- Initialize ----------
+    // Build immediately; render once layout has settled so #chart has real dimensions.
+    loadSampleData();
+    requestAnimationFrame(() => { if (rootHierarchy) renderChart(); });
+    window.addEventListener('load', () => { if (rootHierarchy) renderChart(); });
+
+    function togglePanel(id) {
+        const p = document.getElementById(id);
+        p.classList.toggle('collapsed');
+        if (id === 'treePanel') {
+            document.getElementById('showTreeTab').classList.toggle('visible', p.classList.contains('collapsed'));
         }
+        setTimeout(() => rootHierarchy && renderChart(), 300);
+    }
 
-        // Assign colors to all nodes in the hierarchy
-        function assignColors(node, colorIndex = 0) {
-            if (!node.children || node.children.length === 0) {
-                // Leaf node - use stored color or assign from palette
-                if (!node.color) {
-                    node.color = baseColorPalette[colorIndex % baseColorPalette.length];
-                }
-                return node.color;
-            } else {
-                // Assign colors to children first
-                node.children.forEach((child, i) => {
-                    assignColors(child, i);
-                });
-
-                // Parent node - average children's colors in HSL space
-                const childColors = node.children.map(child => {
-                    const rgb = hexToRgb(child.color);
-                    return rgbToHsl(rgb.r, rgb.g, rgb.b);
-                });
-
-                let avgH = childColors.reduce((sum, hsl) => sum + hsl.h, 0) / childColors.length;
-                let avgS = childColors.reduce((sum, hsl) => sum + hsl.s, 0) / childColors.length;
-                let avgL = childColors.reduce((sum, hsl) => sum + hsl.l, 0) / childColors.length;
-
-                // Apply coffee wheel adjustments
-                avgS = Math.min(100, avgS * 1.2);
-                avgL = avgL / 1.2;
-
-                const rgb = hslToRgb(avgH, avgS, avgL);
-                node.color = rgbToHex(rgb.r, rgb.g, rgb.b);
-                return node.color;
-            }
+    // ---------- Data editor ----------
+    function createRow(data = ['', '', '', '', '']) {
+        const row = document.createElement('tr');
+        for (let i = 0; i < 5; i++) {
+            const td = document.createElement('td');
+            const input = document.createElement('input');
+            input.type = 'text';
+            input.value = data[i] != null ? data[i] : '';
+            if (i === 4) input.style.textAlign = 'right';
+            input.addEventListener('change', updateChart);
+            td.appendChild(input);
+            row.appendChild(td);
         }
-
-        // Get color for a d3 hierarchy node
-        function getNodeColor(d3Node) {
-            return d3Node.data.color || '#cccccc';
-        }
-
-        // Initialize
-        document.getElementById('dataPanel').style.width = panelWidth + 'px';
-        loadSampleData();
-
-        function togglePanel() {
-            const panel = document.getElementById('dataPanel');
-            panel.classList.toggle('collapsed');
-        }
-
-        function createRow(data = ['', '', '', '', '']) {
-            const row = document.createElement('tr');
-            data.forEach((value, i) => {
-                const td = document.createElement('td');
-                const input = document.createElement('input');
-                input.type = 'text';
-                input.value = value;
-                input.addEventListener('change', () => updateChart());
-                td.appendChild(input);
-                row.appendChild(td);
-            });
-            return row;
-        }
-
-        function addRow() {
-            const tbody = document.getElementById('tableBody');
-            tbody.appendChild(createRow());
-        }
-
-        function loadSampleData() {
-            const sampleData = [
-                ['/', 'etc', 'config', '', '45000'],
-                ['/', 'etc', 'passwd', '', '2500'],
-                ['/', 'etc', 'hosts', '', '800'],
-                ['/', 'home', 'user', 'documents', '1500000'],
-                ['/', 'home', 'user', 'downloads', '8500000'],
-                ['/', 'home', 'user', 'pictures', '12000000'],
-                ['/', 'home', 'guest', 'documents', '250000'],
-                ['/', 'var', 'log', 'system.log', '5500000'],
-                ['/', 'var', 'log', 'error.log', '1200000'],
-                ['/', 'var', 'cache', 'app1', '3200000'],
-                ['/', 'var', 'cache', 'app2', '2800000'],
-                ['/', 'usr', 'bin', '', '45000000'],
-                ['/', 'usr', 'lib', '', '120000000'],
-                ['/', 'usr', 'share', 'docs', '8500000'],
-                ['/', 'usr', 'share', 'icons', '15000000'],
-                ['/', 'tmp', 'cache1', '', '850000'],
-                ['/', 'tmp', 'cache2', '', '450000'],
-                ['/', 'root', 'config.txt', '', '12000'],
-                ['/', 'boot', 'kernel', '', '25000000'],
-                ['/', 'boot', 'initrd', '', '18000000'],
-            ];
-
-            const tbody = document.getElementById('tableBody');
-            tbody.innerHTML = '';
-            sampleData.forEach(row => {
-                tbody.appendChild(createRow(row));
-            });
-            updateChart();
-        }
-
-        function getTableData() {
-            const rows = document.querySelectorAll('#tableBody tr');
-            const data = [];
-            rows.forEach(row => {
-                const inputs = row.querySelectorAll('input');
-                const rowData = Array.from(inputs).map(input => input.value.trim());
-                // Only include rows that have at least one non-empty value and a numeric size
-                if (rowData.some(v => v !== '') && !isNaN(parseFloat(rowData[rowData.length - 1]))) {
-                    data.push(rowData);
-                }
-            });
-            return data;
-        }
-
-        function buildHierarchy(data) {
-            const root = { name: '/', children: [], value: 0 };
-
-            data.forEach(row => {
-                // Last column is the value, everything else is hierarchy
-                const size = parseFloat(row[row.length - 1]);
-                const path = row.slice(0, -1).filter(v => v !== '');
-
-                let current = root;
-                path.forEach((segment, depth) => {
-                    let child = current.children.find(c => c.name === segment);
-                    if (!child) {
-                        child = { name: segment, children: [], value: 0, depth: depth };
-                        current.children.push(child);
-                    }
-                    current = child;
-                });
-
-                // Add value to leaf node
-                current.value += size;
-
-                // Propagate value up the tree
-                current = root;
-                path.forEach(segment => {
-                    current = current.children.find(c => c.name === segment);
-                    current.totalValue = (current.totalValue || 0) + size;
-                });
-            });
-
-            // Calculate total values for all nodes
-            function calculateTotalValues(node) {
-                if (node.children.length === 0) {
-                    node.totalValue = node.value;
-                } else {
-                    node.totalValue = node.children.reduce((sum, child) => {
-                        return sum + calculateTotalValues(child);
-                    }, node.value);
-                }
-                return node.totalValue;
-            }
-
-            calculateTotalValues(root);
-            assignColors(root);
-            return root;
-        }
-
-        function updateChart() {
-            const data = getTableData();
-            hierarchicalData = buildHierarchy(data);
-            currentPath = [];
-            currentRoot = null;
-            renderChart(hierarchicalData);
-        }
-
-        function formatBytes(bytes) {
-            if (bytes === 0) return '0 B';
-            const k = 1024;
-            const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
-            const i = Math.floor(Math.log(bytes) / Math.log(k));
-            return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
-        }
-
-        function renderChart(data) {
-            const container = document.getElementById('chart');
-            const width = container.clientWidth;
-            const height = container.clientHeight;
-            const radius = Math.min(width, height) / 2 - 40;
-            const duration = 1000;
-
-            // Update path display
-            const pathStr = currentPath.length === 0 ? '/' : '/' + currentPath.join('/');
-            document.getElementById('pathDisplay').textContent = pathStr;
-
-            // Select or create SVG
-            let svg = d3.select('#chart').select('svg');
-            if (svg.empty()) {
-                svg = d3.select('#chart')
-                    .append('svg')
-                    .attr('width', width)
-                    .attr('height', height);
-
-                svg.append('g')
-                    .attr('class', 'chart-group')
-                    .attr('transform', `translate(${width/2},${height/2})`);
-            } else {
-                svg.attr('width', width).attr('height', height);
-                svg.select('.chart-group')
-                    .attr('transform', `translate(${width/2},${height/2})`);
-            }
-
-            const g = svg.select('.chart-group');
-
-            // Create scales - key to coffee wheel smooth zooming
-            const x = d3.scaleLinear().range([0, 2 * Math.PI]);
-            const y = d3.scalePow().exponent(1.3).range([0, radius]);
-
-            // Create partition layout
-            const partition = d3.partition();
-
-            const root = d3.hierarchy(data)
-                .sum(d => d.value)
-                .sort((a, b) => b.value - a.value);
-
-            partition(root);
-
-            // Set initial currentRoot if not set
-            if (!currentRoot) {
-                currentRoot = root;
-            }
-
-            // Arc generator using scales
-            const arc = d3.arc()
-                .startAngle(d => Math.max(0, Math.min(2 * Math.PI, x(d.x0))))
-                .endAngle(d => Math.max(0, Math.min(2 * Math.PI, x(d.x1))))
-                .innerRadius(d => Math.max(0, y(d.y0)))
-                .outerRadius(d => Math.max(0, y(d.y1)));
-
-            // Tooltip
-            const tooltip = d3.select('#tooltip');
-
-            // Helper to check if node is parent of another
-            function isParentOf(p, c) {
-                if (p === c) return true;
-                if (p.children) {
-                    return p.children.some(d => isParentOf(d, c));
-                }
-                return false;
-            }
-
-            // Helper to find max y value
-            function maxY(d) {
-                return d.children ? Math.max(...d.children.map(maxY)) : d.y1;
-            }
-
-            // Click handler for zooming
-            function click(event, p) {
-                event.stopPropagation();
-
-                // If clicking on current root, zoom out
-                if (p === currentRoot && p.parent) {
-                    p = p.parent;
-                    currentPath.pop();
-                } else if (p !== currentRoot) {
-                    // Zoom into this node
-                    if (!isParentOf(p, currentRoot)) {
-                        // Rebuild path
-                        currentPath = [];
-                        let node = p;
-                        while (node.parent) {
-                            currentPath.unshift(node.data.name);
-                            node = node.parent;
-                        }
-                    } else if (p.depth > currentRoot.depth) {
-                        currentPath.push(p.data.name);
-                    }
-                }
-
-                currentRoot = p;
-
-                // Update path display
-                const pathStr = currentPath.length === 0 ? '/' : '/' + currentPath.join('/');
-                document.getElementById('pathDisplay').textContent = pathStr;
-
-                // Transition scales
-                x.domain([p.x0, p.x1]);
-                y.domain([p.y0, maxY(p)]).range([p.y0 ? 60 : 0, radius]);
-
-                // Transition all slices
-                const t = g.transition().duration(duration);
-
-                g.selectAll('path.slice')
-                    .transition(t)
-                    .attrTween('d', d => () => arc(d))
-                    .style('opacity', d => isParentOf(p, d) ? 1 : 0);
-
-                g.selectAll('text.arc-label')
-                    .transition(t)
-                    .attrTween('transform', d => () => labelTransform(d))
-                    .style('opacity', d => isParentOf(p, d) && d !== p ? 1 : 0);
-            }
-
-            // Label positioning with rotation
-            function labelTransform(d) {
-                const angle = x(d.x0 + (d.x1 - d.x0) / 2) * 180 / Math.PI - 90;
-                const radius = Math.max(0, y(d.y0)) + 10;
-                const rotate = angle > 90 ? angle + 180 : angle;
-                return `translate(${radius * Math.cos((angle - 90) * Math.PI / 180)},${radius * Math.sin((angle - 90) * Math.PI / 180)}) rotate(${rotate})`;
-            }
-
-            // Get text color based on background brightness
-            function getTextColor(d) {
-                const color = getNodeColor(d);
-                const rgb = hexToRgb(color);
-                const bright = brightness(rgb);
-                return bright > 125 ? '#000' : '#eee';
-            }
-
-            // Bind data
-            const slices = g.selectAll('path.slice')
-                .data(root.descendants().filter(d => d.depth > 0))
-                .join('path')
-                .attr('class', 'slice')
-                .style('fill', d => getNodeColor(d))
-                .attr('d', arc)
-                .style('opacity', d => isParentOf(currentRoot, d) ? 1 : 0)
-                .on('click', click)
-                .on('mouseover', function(event, d) {
-                    const percentage = ((d.value / root.value) * 100).toFixed(1);
-                    tooltip
-                        .style('opacity', 1)
-                        .html(`
-                            <strong>${d.data.name}</strong><br>
-                            Size: ${formatBytes(d.value)}<br>
-                            ${percentage}% of total
-                        `)
-                        .style('left', (event.pageX + 10) + 'px')
-                        .style('top', (event.pageY - 10) + 'px');
-                })
-                .on('mouseout', function() {
-                    tooltip.style('opacity', 0);
-                });
-
-            // Labels
-            const labels = g.selectAll('text.arc-label')
-                .data(root.descendants().filter(d => d.depth > 0))
-                .join('text')
-                .attr('class', 'arc-label')
-                .attr('transform', labelTransform)
-                .attr('text-anchor', d => {
-                    const angle = x(d.x0 + (d.x1 - d.x0) / 2);
-                    return angle > Math.PI ? 'end' : 'start';
-                })
-                .style('fill', d => getTextColor(d))
-                .style('opacity', d => isParentOf(currentRoot, d) && d !== currentRoot ? 1 : 0)
-                .text(d => d.data.name);
-
-            // Center circle
-            let centerGroup = g.select('.center-group');
-            if (centerGroup.empty()) {
-                centerGroup = g.append('g').attr('class', 'center-group');
-                centerGroup.append('circle')
-                    .attr('class', 'center-circle')
-                    .attr('r', 60)
-                    .style('fill', '#ecf0f1');
-                centerGroup.append('text')
-                    .attr('class', 'center-text center-name')
-                    .attr('text-anchor', 'middle')
-                    .attr('dy', '-0.5em')
-                    .style('font-size', '16px')
-                    .style('font-weight', 'bold');
-                centerGroup.append('text')
-                    .attr('class', 'center-text center-size')
-                    .attr('text-anchor', 'middle')
-                    .attr('dy', '1.2em')
-                    .style('font-size', '12px');
-            }
-
-            centerGroup.on('click', function(event) {
-                if (currentRoot.parent) {
-                    click(event, currentRoot);
-                }
-            });
-
-            centerGroup.select('.center-name').text(currentRoot.data.name);
-            centerGroup.select('.center-size').text(formatBytes(currentRoot.value));
-        }
-
-
-        // Generate PowerPoint-compatible shapes
-        function generatePowerPointShapes() {
-            const svg = document.querySelector('#chart svg');
-            if (!svg) return null;
-
-            // Clone the SVG to modify it
-            const svgClone = svg.cloneNode(true);
-
-            // Get all pie slices
-            const slices = svgClone.querySelectorAll('path.slice');
-
-            // Create a color mapping for theme colors
-            // Use PowerPoint theme color placeholders
-            const themeColors = [
-                'rgb(68, 114, 196)',   // Accent 1
-                'rgb(237, 125, 49)',   // Accent 2
-                'rgb(165, 165, 165)',  // Accent 3
-                'rgb(255, 192, 0)',    // Accent 4
-                'rgb(91, 155, 213)',   // Accent 5
-                'rgb(112, 173, 71)',   // Accent 6
-            ];
-
-            // Replace colors with theme colors
-            slices.forEach((slice, index) => {
-                const themeColor = themeColors[index % themeColors.length];
-                slice.style.fill = themeColor;
-                slice.style.stroke = 'white';
-                slice.style.strokeWidth = '2';
-            });
-
-            // Update center circle to use neutral color
-            const centerCircle = svgClone.querySelector('.center-circle');
-            if (centerCircle) {
-                centerCircle.style.fill = 'rgb(217, 217, 217)'; // Neutral gray
-            }
-
-            return new XMLSerializer().serializeToString(svgClone);
-        }
-
-        // Copy chart to clipboard for PowerPoint
-        async function copyToPowerPoint() {
-            try {
-                const svg = document.querySelector('#chart svg');
-                if (!svg) {
-                    alert('No chart to copy!');
-                    return;
-                }
-
-                // Generate PowerPoint-compatible SVG
-                const svgDataForPowerPoint = generatePowerPointShapes();
-                const svgBlob = new Blob([svgDataForPowerPoint], { type: 'image/svg+xml;charset=utf-8' });
-
-                // Also generate PNG for compatibility
-                const svgData = new XMLSerializer().serializeToString(svg);
-                const canvas = document.createElement('canvas');
-                const ctx = canvas.getContext('2d');
-                const img = new Image();
-
-                // Set canvas size to match SVG
-                const svgRect = svg.getBoundingClientRect();
-                canvas.width = svgRect.width;
-                canvas.height = svgRect.height;
-
-                // Create a blob from original SVG for PNG conversion
-                const svgBlobForPng = new Blob([svgData], { type: 'image/svg+xml;charset=utf-8' });
-                const url = URL.createObjectURL(svgBlobForPng);
-
-                img.onload = async function() {
-                    // Draw white background
-                    ctx.fillStyle = 'white';
-                    ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-                    // Draw the image
-                    ctx.drawImage(img, 0, 0);
-                    URL.revokeObjectURL(url);
-
-                    // Convert canvas to blob
-                    canvas.toBlob(async (blob) => {
-                        try {
-                            // Copy both PNG and SVG to clipboard
-                            // PowerPoint will use SVG if available (editable), fall back to PNG
-                            await navigator.clipboard.write([
-                                new ClipboardItem({
-                                    'image/svg+xml': svgBlob,
-                                    'image/png': blob
-                                })
-                            ]);
-
-                            // Visual feedback
-                            const btn = document.querySelector('.copy-btn');
-                            const originalText = btn.textContent;
-                            btn.textContent = '✓ Copied as Shape!';
-                            btn.style.background = '#27ae60';
-
-                            setTimeout(() => {
-                                btn.textContent = originalText;
-                                btn.style.background = '';
-                            }, 2000);
-                        } catch (err) {
-                            console.error('Failed to copy:', err);
-                            alert('Failed to copy to clipboard. Your browser may not support this feature.');
-                        }
-                    }, 'image/png');
-                };
-
-                img.onerror = function() {
-                    console.error('Failed to load SVG image');
-                    alert('Failed to convert chart to image.');
-                };
-
-                img.src = url;
-            } catch (err) {
-                console.error('Error copying to clipboard:', err);
-                alert('Failed to copy chart. Error: ' + err.message);
-            }
-        }
-
-        // Handle window resize
-        window.addEventListener('resize', () => {
-            if (hierarchicalData) {
-                renderChart(hierarchicalData);
+        const delTd = document.createElement('td');
+        delTd.className = 'row-del';
+        const del = document.createElement('button');
+        del.className = 'del-btn';
+        del.textContent = '✕';
+        del.title = 'Delete row';
+        del.onclick = () => { row.remove(); updateChart(); };
+        delTd.appendChild(del);
+        row.appendChild(delTd);
+        return row;
+    }
+    function addRow() {
+        document.getElementById('tableBody').appendChild(createRow());
+    }
+    function setTableData(rows) {
+        const tbody = document.getElementById('tableBody');
+        tbody.innerHTML = '';
+        rows.forEach(r => tbody.appendChild(createRow(r)));
+    }
+    function loadSampleData() {
+        // Root is already "/", so the first column is the top-level branch.
+        setTableData([
+            ['etc', 'config', '', '', '45000'],
+            ['etc', 'passwd', '', '', '2500'],
+            ['etc', 'hosts', '', '', '800'],
+            ['home', 'user', 'documents', '', '1500000'],
+            ['home', 'user', 'downloads', '', '8500000'],
+            ['home', 'user', 'pictures', '', '12000000'],
+            ['home', 'guest', 'documents', '', '250000'],
+            ['var', 'log', 'system.log', '', '5500000'],
+            ['var', 'log', 'error.log', '', '1200000'],
+            ['var', 'cache', 'app1', '', '3200000'],
+            ['var', 'cache', 'app2', '', '2800000'],
+            ['usr', 'bin', '', '', '45000000'],
+            ['usr', 'lib', '', '', '120000000'],
+            ['usr', 'share', 'docs', '', '8500000'],
+            ['usr', 'share', 'icons', '', '15000000'],
+            ['tmp', 'cache1', '', '', '850000'],
+            ['tmp', 'cache2', '', '', '450000'],
+            ['root', 'config.txt', '', '', '12000'],
+            ['boot', 'kernel', '', '', '25000000'],
+            ['boot', 'initrd', '', '', '18000000'],
+        ]);
+        updateChart(true);
+    }
+    function getTableData() {
+        const data = [];
+        document.querySelectorAll('#tableBody tr').forEach(row => {
+            const vals = Array.from(row.querySelectorAll('input')).map(i => i.value.trim());
+            if (vals.slice(0, -1).some(v => v !== '') && !isNaN(parseFloat(vals[vals.length - 1]))) {
+                data.push(vals);
             }
         });
+        return data;
+    }
+
+    // ---------- Build hierarchy ----------
+    function buildHierarchy(rows) {
+        const root = { name: '/', children: [], value: 0, id: '/' };
+        rows.forEach(row => {
+            const size = parseFloat(row[row.length - 1]) || 0;
+            const path = row.slice(0, -1).filter(v => v !== '');
+            let cur = root;
+            path.forEach(seg => {
+                let child = cur.children.find(c => c.name === seg);
+                if (!child) {
+                    child = { name: seg, children: [], value: 0, id: (cur.id === '/' ? '/' : cur.id + '/') + seg };
+                    cur.children.push(child);
+                }
+                cur = child;
+            });
+            cur.value += size; // accumulate on the leaf of this path
+        });
+
+        (function totals(node) {
+            if (!node.children.length) { node.totalValue = node.value; return node.totalValue; }
+            node.totalValue = node.children.reduce((s, c) => s + totals(c), node.value);
+            return node.totalValue;
+        })(root);
+
+        sortTree(root);
+        assignColors(root, currentTheme);
+        return root;
+    }
+
+    function updateChart(resetFocus) {
+        currentSort = document.getElementById('sortSelect').value;
+        currentTheme = document.getElementById('themeSelect').value;
+        hierarchicalData = buildHierarchy(getTableData());
+
+        rootHierarchy = d3.hierarchy(hierarchicalData)
+            .sum(d => d.value)
+            .sort((a, b) => {
+                switch (currentSort) {
+                    case 'size-asc':  return a.value - b.value;
+                    case 'name-asc':  return String(a.data.name).localeCompare(String(b.data.name));
+                    case 'name-desc': return String(b.data.name).localeCompare(String(a.data.name));
+                    default:          return b.value - a.value;
+                }
+            });
+        d3.partition()(rootHierarchy);
+
+        if (resetFocus || !findD3ById(focusId)) focusId = '/';
+
+        // default tree expansion: root + first two levels
+        if (resetFocus || expandedIds.size === 0) {
+            expandedIds.clear();
+            rootHierarchy.each(d => { if (d.depth < 2) expandedIds.add(d.data.id); });
+        }
+
+        renderChart();
+        renderTree();
+    }
+
+    function applySort()  { currentSort = document.getElementById('sortSelect').value; updateChart(false); }
+    function applyTheme() { currentTheme = document.getElementById('themeSelect').value; updateChart(false); }
+
+    function findD3ById(id) {
+        let found = null;
+        if (rootHierarchy) rootHierarchy.each(d => { if (d.data.id === id) found = d; });
+        return found;
+    }
+
+    // ---------- Formatting ----------
+    function formatBytes(bytes) {
+        if (!bytes) return '0 B';
+        const k = 1024, sizes = ['B','KB','MB','GB','TB','PB'];
+        const i = Math.min(sizes.length - 1, Math.floor(Math.log(bytes) / Math.log(k)));
+        return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+    }
+    function pct(part, whole) { return whole ? ((part / whole) * 100).toFixed(1) + '%' : '0%'; }
+
+    // ---------- Render chart ----------
+    function renderChart() {
+        const container = document.getElementById('chart');
+        const width = container.clientWidth;
+        const height = container.clientHeight;
+        if (width === 0 || height === 0) return;
+        const radius = Math.min(width, height) / 2 - 24;
+        const duration = 750;
+
+        let svg = d3.select('#chart').select('svg');
+        if (svg.empty()) {
+            svg = d3.select('#chart').append('svg');
+            const defs = svg.append('defs');
+            const f = defs.append('filter').attr('id', 'softShadow').attr('x','-20%').attr('y','-20%').attr('width','140%').attr('height','140%');
+            f.append('feDropShadow').attr('dx',0).attr('dy',1).attr('stdDeviation',2).attr('flood-color','#1e293b').attr('flood-opacity',0.18);
+            svg.append('g').attr('class', 'chart-group').attr('filter', 'url(#softShadow)');
+        }
+        svg.attr('width', width).attr('height', height).attr('viewBox', `0 0 ${width} ${height}`);
+        const g = svg.select('.chart-group').attr('transform', `translate(${width/2},${height/2})`);
+        chartG = g;
+
+        const root = rootHierarchy;
+        const focus = findD3ById(focusId) || root;
+
+        // Scales — smooth zoom by tweening the domains.
+        const x = d3.scaleLinear().range([0, 2 * Math.PI]);
+        const y = d3.scalePow().exponent(1.25).range([0, radius]);
+        const hubR = 58;
+
+        function maxY(d) { return d.children ? Math.max(...d.children.map(maxY)) : d.y1; }
+        x.domain([focus.x0, focus.x1]);
+        y.domain([focus.y0, maxY(focus)]).range([focus.parent ? hubR : 0, radius]);
+
+        const arc = d3.arc()
+            .startAngle(d => clamp(x(d.x0), 0, 2 * Math.PI))
+            .endAngle(d => clamp(x(d.x1), 0, 2 * Math.PI))
+            .innerRadius(d => Math.max(0, y(d.y0)))
+            .outerRadius(d => Math.max(0, y(d.y1)))
+            .cornerRadius(2.5)
+            .padAngle(0.004);
+
+        function isAncestor(p, c) { while (c) { if (c === p) return true; c = c.parent; } return false; }
+        function visible(d) { return isAncestor(focus, d); }
+        function labelVisible(d) {
+            if (!visible(d) || d === focus) return false;
+            const ang = x(d.x1) - x(d.x0);
+            const rad = y(d.y1) - y(d.y0);
+            return ang > 0.10 && rad > 13;
+        }
+        function labelTransform(d) {
+            const mid = x((d.x0 + d.x1) / 2) * 180 / Math.PI;
+            const r = (y(d.y0) + y(d.y1)) / 2;
+            const flip = (mid > 90 && mid < 270) ? 180 : 0;
+            return `rotate(${mid - 90}) translate(${r},0) rotate(${flip})`;
+        }
+
+        const nodes = root.descendants().filter(d => d.depth > 0);
+        const tooltip = d3.select('#tooltip');
+
+        // Hover: highlight the hovered node's ancestor chain, dim the rest.
+        function hoverNode(d, on) {
+            if (on) {
+                const chain = new Set();
+                let n = d; while (n) { chain.add(n); n = n.parent; }
+                g.selectAll('path.slice')
+                    .classed('faded', s => visible(s) && !chain.has(s) && !isAncestor(d, s))
+                    .classed('high', s => s === d);
+                tooltip.style('opacity', 1).html(
+                    `<div class="tt-name"><span class="tt-swatch" style="background:${d.data.color}"></span>${escapeHtml(d.data.name)}</div>` +
+                    `<div class="tt-row"><b>${formatBytes(d.value)}</b></div>` +
+                    `<div class="tt-row">${pct(d.value, root.value)} of total${d.parent && d.parent !== root ? ` · ${pct(d.value, d.parent.value)} of parent` : ''}</div>` +
+                    `<div class="tt-row">${d.children ? d.children.length + ' items' : 'leaf'}</div>`
+                );
+                highlightTreeRow(d.data.id, true);
+            } else {
+                g.selectAll('path.slice').classed('faded', false).classed('high', false);
+                tooltip.style('opacity', 0);
+                highlightTreeRow(d.data.id, false);
+            }
+        }
+
+        // ----- Slices -----
+        // Opacity is set synchronously (CSS animates the fade); only the arc shape
+        // is tweened via d3 so the two never fight over the same property.
+        const slices = g.selectAll('path.slice')
+            .data(nodes, d => d.data.id)
+            .join(
+                enter => enter.append('path')
+                    .attr('class', 'slice')
+                    .attr('data-id', d => d.data.id)
+                    .attr('d', arc)
+                    .style('fill', d => d.data.color)
+                    .style('opacity', d => visible(d) ? 1 : 0),
+                update => update,
+                exit => exit.remove()
+            );
+
+        slices
+            .classed('faded', false).classed('high', false)
+            .on('click', (e, d) => { e.stopPropagation(); zoom(d.data.id === focusId ? (d.parent ? d.parent.data.id : '/') : d.data.id); })
+            .on('mouseover', (e, d) => hoverNode(d, true))
+            .on('mousemove', (e, d) => { tooltip.style('left', (e.clientX + 14) + 'px').style('top', (e.clientY - 10) + 'px'); })
+            .on('mouseout', (e, d) => hoverNode(d, false))
+            .style('fill', d => d.data.color)
+            .style('opacity', d => visible(d) ? 1 : 0);
+
+        slices.transition().duration(duration)
+            .attrTween('d', function(d) { return () => arc(d); });
+
+        // ----- Labels -----
+        const labels = g.selectAll('text.arc-label')
+            .data(nodes, d => d.data.id)
+            .join(
+                enter => enter.append('text')
+                    .attr('class', 'arc-label')
+                    .attr('dominant-baseline', 'central')
+                    .attr('text-anchor', 'middle')
+                    .attr('transform', labelTransform)
+                    .style('opacity', 0),
+                update => update,
+                exit => exit.remove()
+            );
+        labels
+            .text(d => d.data.name)
+            .style('fill', d => readableText(d.data.color))
+            .style('opacity', d => labelVisible(d) ? 1 : 0);
+        labels.transition().duration(duration)
+            .attrTween('transform', function(d) { return () => labelTransform(d); });
+
+        // ----- Hub (center) -----
+        let hub = g.select('.center-group');
+        if (hub.empty()) {
+            hub = g.append('g').attr('class', 'center-group');
+            hub.append('circle').attr('class', 'center-circle').style('fill', '#ffffff')
+               .style('stroke', '#e3e7ee').style('stroke-width', 2);
+            hub.append('text').attr('class', 'center-text center-up').attr('dy', '-2.4em')
+               .style('font-size', '11px').style('fill', '#8a93a6');
+            hub.append('text').attr('class', 'center-text center-name').attr('dy', '-0.2em')
+               .style('font-size', '17px').style('font-weight', '700').style('fill', '#1f2a37');
+            hub.append('text').attr('class', 'center-text center-size').attr('dy', '1.4em')
+               .style('font-size', '12.5px').style('fill', '#55627a');
+            hub.append('text').attr('class', 'center-text center-pct').attr('dy', '2.9em')
+               .style('font-size', '11px').style('fill', '#8a93a6');
+        }
+        hub.select('.center-circle').attr('r', focus.parent ? hubR : 46).style('filter','none')
+           .attr('filter', 'none');
+        hub.raise();
+        hub.select('.center-up').text(focus.parent ? '↑ back' : '');
+        hub.select('.center-name').text(focus.data.name === '/' ? 'root' : focus.data.name);
+        hub.select('.center-size').text(formatBytes(focus.value));
+        hub.select('.center-pct').text(focus.parent ? pct(focus.value, root.value) + ' of total' : nodes.length + ' items');
+        hub.on('click', (e) => { e.stopPropagation(); if (focus.parent) zoom(focus.parent.data.id); });
+
+        renderBreadcrumb();
+    }
+
+    // Navigate the chart focus to a node id (used by slices, breadcrumb and tree).
+    function zoom(id) {
+        if (!findD3ById(id)) return;
+        focusId = id;
+        renderChart();  // also refreshes the breadcrumb
+        renderTree();   // refresh focus highlight
+    }
+
+    // ---------- Breadcrumb ----------
+    function renderBreadcrumb() {
+        const bc = document.getElementById('breadcrumb');
+        bc.innerHTML = '';
+        const focus = findD3ById(focusId);
+        if (!focus) return;
+        const chain = [];
+        let n = focus; while (n) { chain.unshift(n); n = n.parent; }
+        chain.forEach((node, i) => {
+            const el = document.createElement('span');
+            el.className = 'crumb' + (i === chain.length - 1 ? ' current' : '');
+            el.textContent = node.data.name === '/' ? 'root' : node.data.name;
+            el.onclick = () => zoom(node.data.id);
+            bc.appendChild(el);
+            if (i < chain.length - 1) {
+                const sep = document.createElement('span');
+                sep.className = 'crumb-sep';
+                sep.textContent = '›';
+                bc.appendChild(sep);
+            }
+        });
+    }
+
+    // ---------- File tree ----------
+    function setAllExpanded(open) {
+        expandedIds.clear();
+        if (open && rootHierarchy) rootHierarchy.each(d => { if (d.children) expandedIds.add(d.data.id); });
+        else if (rootHierarchy) expandedIds.add('/');
+        renderTree();
+    }
+
+    function renderTree() {
+        const container = document.getElementById('treeContainer');
+        container.innerHTML = '';
+        if (!rootHierarchy) return;
+
+        const query = (document.getElementById('treeSearch').value || '').trim().toLowerCase();
+        let matchIds = null;
+        if (query) {
+            matchIds = new Set();
+            rootHierarchy.each(d => {
+                if (String(d.data.name).toLowerCase().includes(query)) {
+                    let n = d; while (n) { matchIds.add(d.data.id); matchIds.add(n.data.id); n = n.parent; }
+                }
+            });
+        }
+
+        const total = rootHierarchy.value || 0;
+
+        function row(d) {
+            const hasKids = d.children && d.children.length;
+            const isOpen = query ? true : expandedIds.has(d.data.id);
+            if (query && matchIds && !matchIds.has(d.data.id)) return;
+
+            const el = document.createElement('div');
+            el.className = 'tree-row' + (d.data.id === focusId ? ' focus' : '');
+            el.style.paddingLeft = (8 + d.depth * 14) + 'px';
+            el.dataset.id = d.data.id;
+
+            const caret = document.createElement('span');
+            caret.className = 'tree-caret' + (hasKids ? (isOpen ? ' open' : '') : ' leaf');
+            caret.textContent = '▶';
+            caret.onclick = (e) => {
+                e.stopPropagation();
+                if (!hasKids) return;
+                if (expandedIds.has(d.data.id)) expandedIds.delete(d.data.id);
+                else expandedIds.add(d.data.id);
+                renderTree();
+            };
+            el.appendChild(caret);
+
+            const sw = document.createElement('span');
+            sw.className = 'tree-swatch';
+            sw.style.background = d.data.color;
+            el.appendChild(sw);
+
+            const name = document.createElement('span');
+            name.className = 'tree-name';
+            name.textContent = d.data.name === '/' ? 'root' : d.data.name;
+            el.appendChild(name);
+
+            if (hasKids) {
+                const badge = document.createElement('span');
+                badge.className = 'tree-badge';
+                badge.textContent = d.children.length;
+                el.appendChild(badge);
+            }
+
+            const size = document.createElement('span');
+            size.className = 'tree-size';
+            size.textContent = formatBytes(d.value);
+            el.appendChild(size);
+
+            const pctEl = document.createElement('span');
+            pctEl.className = 'tree-pct';
+            pctEl.textContent = pct(d.value, total);
+            el.appendChild(pctEl);
+
+            const bar = document.createElement('span');
+            bar.className = 'tree-bar';
+            const parentVal = d.parent ? d.parent.value : d.value;
+            bar.style.width = (parentVal ? (d.value / parentVal) * 100 : 0) + '%';
+            bar.style.background = d.data.color;
+            bar.style.opacity = 0.6;
+            el.appendChild(bar);
+
+            el.onclick = () => zoom(d.data.id);
+            el.onmouseenter = () => highlightSlice(d.data.id, true);
+            el.onmouseleave = () => highlightSlice(d.data.id, false);
+            container.appendChild(el);
+
+            if (hasKids && isOpen) d.children.forEach(row);
+        }
+
+        row(rootHierarchy);
+        if (query && (!matchIds || matchIds.size === 0)) {
+            container.innerHTML = '<div class="tree-empty">No matches for “' + escapeHtml(query) + '”</div>';
+        }
+        renderStats();
+    }
+
+    function renderStats() {
+        const el = document.getElementById('treeStats');
+        if (!rootHierarchy) { el.innerHTML = ''; return; }
+        let leaves = 0, folders = 0, maxDepth = 0;
+        rootHierarchy.each(d => {
+            if (d.depth > maxDepth) maxDepth = d.depth;
+            if (d.children) { if (d.depth > 0) folders++; } else leaves++;
+        });
+        el.innerHTML =
+            statCard('Total size', formatBytes(rootHierarchy.value)) +
+            statCard('Files', leaves) +
+            statCard('Folders', folders) +
+            statCard('Max depth', maxDepth);
+    }
+    function statCard(k, v) { return `<div class="stat"><div class="k">${k}</div><div class="v">${v}</div></div>`; }
+
+    // ---------- Cross-highlight tree <-> chart ----------
+    function highlightSlice(id, on) {
+        if (!chartG) return;
+        const target = findD3ById(id);
+        if (!target) return;
+        if (on) {
+            chartG.selectAll('path.slice')
+                .classed('high', s => s.data.id === id)
+                .classed('faded', s => {
+                    const vis = s.ancestors().some(a => a.data.id === focusId);
+                    return vis && s.data.id !== id && !target.ancestors().includes(s) && !s.ancestors().includes(target);
+                });
+        } else {
+            chartG.selectAll('path.slice').classed('high', false).classed('faded', false);
+        }
+    }
+    function highlightTreeRow(id, on) {
+        const row = document.querySelector(`.tree-row[data-id="${cssEscape(id)}"]`);
+        if (row) row.classList.toggle('hl', on);
+    }
+
+    // ---------- Import / Export ----------
+    function exportJSON() {
+        download('dynamic-pie.json', JSON.stringify(getTableData(), null, 2), 'application/json');
+    }
+    function exportCSV() {
+        const header = ['Level 1','Level 2','Level 3','Level 4','Size'];
+        const lines = [header.join(',')].concat(getTableData().map(r =>
+            r.map(v => /[",\n]/.test(v) ? '"' + v.replace(/"/g,'""') + '"' : v).join(',')));
+        download('dynamic-pie.csv', lines.join('\n'), 'text/csv');
+    }
+    function handleImport(e) {
+        const file = e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+            try {
+                let rows;
+                if (file.name.toLowerCase().endsWith('.json')) {
+                    rows = JSON.parse(reader.result);
+                } else {
+                    rows = reader.result.split(/\r?\n/).filter(l => l.trim())
+                        .map(l => parseCsvLine(l));
+                    if (rows.length && /level\s*1/i.test(rows[0][0] || '')) rows.shift();
+                }
+                if (!Array.isArray(rows)) throw new Error('Expected an array of rows');
+                setTableData(rows.map(r => {
+                    const a = Array.isArray(r) ? r.slice() : [];
+                    while (a.length < 5) a.push('');
+                    return a.slice(0, 5);
+                }));
+                updateChart(true);
+            } catch (err) {
+                alert('Could not import file: ' + err.message);
+            }
+            e.target.value = '';
+        };
+        reader.readAsText(file);
+    }
+    function parseCsvLine(line) {
+        const out = []; let cur = '', q = false;
+        for (let i = 0; i < line.length; i++) {
+            const c = line[i];
+            if (q) {
+                if (c === '"' && line[i+1] === '"') { cur += '"'; i++; }
+                else if (c === '"') q = false;
+                else cur += c;
+            } else {
+                if (c === '"') q = true;
+                else if (c === ',') { out.push(cur); cur = ''; }
+                else cur += c;
+            }
+        }
+        out.push(cur);
+        return out.map(s => s.trim());
+    }
+    function download(name, content, type) {
+        const blob = new Blob([content], { type });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = name; a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    function downloadSVG() {
+        const svg = document.querySelector('#chart svg');
+        if (!svg) return;
+        const data = new XMLSerializer().serializeToString(svg);
+        download('dynamic-pie.svg', '<?xml version="1.0"?>\n' + data, 'image/svg+xml');
+    }
+    function downloadPNG() {
+        rasterize(2, blob => {
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url; a.download = 'dynamic-pie.png'; a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        });
+    }
+    function rasterize(scale, cb) {
+        const svg = document.querySelector('#chart svg');
+        if (!svg) return;
+        const rect = svg.getBoundingClientRect();
+        const data = new XMLSerializer().serializeToString(svg);
+        const img = new Image();
+        const url = URL.createObjectURL(new Blob([data], { type: 'image/svg+xml;charset=utf-8' }));
+        img.onload = () => {
+            const canvas = document.createElement('canvas');
+            canvas.width = rect.width * scale;
+            canvas.height = rect.height * scale;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            URL.revokeObjectURL(url);
+            canvas.toBlob(cb, 'image/png');
+        };
+        img.onerror = () => alert('Failed to render image.');
+        img.src = url;
+    }
+
+    // ---------- Copy to PowerPoint ----------
+    async function copyToPowerPoint() {
+        const svg = document.querySelector('#chart svg');
+        if (!svg) { alert('No chart to copy!'); return; }
+        const btn = document.querySelector('.tool.primary');
+        const original = btn.textContent;
+        try {
+            const svgData = new XMLSerializer().serializeToString(svg);
+            const svgBlob = new Blob([svgData], { type: 'image/svg+xml;charset=utf-8' });
+            rasterize(2, async (pngBlob) => {
+                try {
+                    await navigator.clipboard.write([
+                        new ClipboardItem({ 'image/svg+xml': svgBlob, 'image/png': pngBlob })
+                    ]);
+                    btn.textContent = '✓ Copied!';
+                } catch {
+                    try {
+                        await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
+                        btn.textContent = '✓ Copied (PNG)';
+                    } catch { alert('Clipboard copy not supported in this browser.'); }
+                }
+                setTimeout(() => { btn.textContent = original; }, 1800);
+            });
+        } catch (err) {
+            alert('Failed to copy: ' + err.message);
+        }
+    }
+
+    // ---------- Helpers ----------
+    function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+    function cssEscape(s) { return (window.CSS && CSS.escape) ? CSS.escape(s) : String(s).replace(/["\\]/g, '\\$&'); }
+
+    // ---------- Resize ----------
+    let resizeTimer = null;
+    window.addEventListener('resize', () => {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(() => { if (rootHierarchy) renderChart(); }, 120);
+    });
     </script>
 </body>
 </html>
